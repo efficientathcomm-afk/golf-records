@@ -65,6 +65,14 @@ const GOLF_COLLECTIONS = {
   rounds: 'golf_rounds'
 };
 
+/**
+ * Safely writes a single Firestore document after attempting anonymous sign-in.
+ */
+async function safeSetDoc(collectionName, docId, payload) {
+  await signInAnonymously(auth).catch(() => {});
+  await setDoc(doc(db, collectionName, docId), payload, { merge: true });
+}
+
 const withTimeout = (promise, ms = 7000) =>
   new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
