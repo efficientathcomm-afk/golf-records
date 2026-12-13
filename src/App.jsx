@@ -4071,6 +4071,7 @@ function TournamentIngestionSection({
 
   // Clippd URL + Smart Paste state
   const [clippdUrl, setClippdUrl] = useState('');
+  const [clippdFetching, setClippdFetching] = useState(false);
   const [rawPaste, setRawPaste] = useState('');
   const [parseFeedback, setParseFeedback] = useState('');
 
@@ -4118,6 +4119,165 @@ function TournamentIngestionSection({
     if (sum >= 65 && sum <= 76) return sum;
     return activeCourse ? (gender === 'M' ? activeCourse.menPar : activeCourse.womenPar) : 72;
   }, [holeTemplate, activeCourse, gender]);
+
+  // --- DIRECT CLIPPD URL FETCHER (Pulls Team & Player Leaderboards from Link) ---
+  async function handleFetchFromClippdUrl() {
+    const match = String(clippdUrl || '').match(/tournaments\/(\d+)/i);
+    if (!match) {
+      setParseFeedback(
+        'Enter a valid Clippd tournament URL (e.g., https://scoreboard.clippd.com/tournaments/245586/scoring/team).'
+      );
+      return;
+    }
+
+    const tournamentNum = match[1];
+    const teamPageUrl = `https://scoreboard.clippd.com/tournaments/${tournamentNum}/scoring/team`;
+    const playerPageUrl = `https://scoreboard.clippd.com/tournaments/${tournamentNum}/scoring/player`;
+
+    setClippdFetching(true);
+    setParseFeedback(`Fetching Clippd Tournament #${tournamentNum}...`);
+
+    const fetchViaCorsFallback = async (targetUrl) => {
+      const endpoints = [
+        targetUrl,
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+        `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`
+      ];
+      for (const ep of endpoints) {
+        try {
+          const res = await withTimeout(fetch(ep), 8000);
+          if (res.ok) {
+            const text = await res.text();
+            if (text && text.length > 500) return text;
+          }
+        } catch {
+          // Try next endpoint
+        }
+      }
+      return '';
+    };
+
+    try {
+      const [teamHtml, playerHtml] = await Promise.all([
+        fetchViaCorsFallback(teamPageUrl),
+        fetchViaCorsFallback(playerPageUrl)
+      ]);
+
+      if (!teamHtml && !playerHtml) {
+        setParseFeedback(
+          `Clippd #${tournamentNum} blocked direct cross-origin browser fetch. Open the Clippd link, copy the table, and paste it into the Smart Paste box below.`
+        );
+        return;
+      }
+
+      const parser = new DOMParser();
+      const extracted = [];
+
+      // 1. Extract Team Finish & Total Teams from Team Leaderboard HTML
+      if (teamHtml) {
+        const teamDoc = parser.parseFromString(teamHtml, 'text/html');
+        const teamRows = Array.from(teamDoc.querySelectorAll('tr'));
+        let detectedTotalTeams = 0;
+
+        teamRows.forEach((tr) => {
+          const cells = Array.from(tr.querySelectorAll('td, th')).map((c) =>
+            c.textContent.replace(/\s+/g, ' ').trim()
+          );
+          if (cells.length < 4) return;
+          const posToken = cells[0];
+          if (/^T?\d+$/.test(posToken)) {
+            detectedTotalTeams++;
+          }
+          const rowJoined = cells.join(' ');
+          if (/gettysburg\s*[\[(]b[\])]/i.test(rowJoined)) {
+            if (/^T?\d+$/.test(posToken)) setBTeamPlace(posToken);
+          } else if (/gettysburg/i.test(rowJoined)) {
+            if (/^T?\d+$/.test(posToken)) setTeamPlace(posToken);
+          }
+        });
+
+        if (detectedTotalTeams > 0) {
+          setTotalTeams(String(detectedTotalTeams));
+        }
+      }
+
+      // 2. Extract Gettysburg Player Scores from Player Leaderboard HTML
+      if (playerHtml) {
+        const playerDoc = parser.parseFromString(playerHtml, 'text/html');
+        const playerRows = Array.from(playerDoc.querySelectorAll('tr'));
+
+        playerRows.forEach((tr) => {
+          const cells = Array.from(tr.querySelectorAll('td')).map((c) =>
+            c.textContent.replace(/\s+/g, ' ').trim()
+          );
+          if (cells.length < 5) return;
+          const rowText = cells.join(' ');
+          if (!/gettysburg/i.test(rowText)) return;
+
+          let rowSquad = 'A';
+          if (/gettysburg\s*[\[(]b[\])]/i.test(rowText)) rowSquad = 'B';
+          else if (/gettysburg\s*[\[(]ind[\])]/i.test(rowText)) rowSquad = 'IND';
+
+          const posToken = /^T?\d+$/.test(cells[0]) ? cells[0] : '';
+          const nameCell = cells.find(
+            (c) =>
+              /[a-zA-Z]{2,}\s+[a-zA-Z]{2,}/.test(c) &&
+              !/gettysburg/i.test(c) &&
+              !/^[+-]?\d+$/.test(c)
+          );
+          if (!nameCell) return;
+
+          const cleanPlayerName = nameCell
+            .replace(/gettysburg\s*[\[(]?[abind]*[\])]?/gi, '')
+            .trim();
+          const identity = resolveAthleteIdentity(cleanPlayerName, genderRoster);
+
+          // Clippd Player Leaderboard par-relative columns: [Total +/-, RD1 +/-, RD2 +/-, ...]
+          const parRelTokens = cells.filter((c) => /^[+-]\d+$/.test(c) || c === 'E');
+          const perRoundRel =
+            parRelTokens.length >= 2 ? parRelTokens.slice(1) : parRelTokens;
+
+          perRoundRel.forEach((tok, rIdx) => {
+            const diff = tok === 'E' ? 0 : Number(tok);
+            if (!Number.isNaN(diff) && diff >= -15 && diff <= 55) {
+              extracted.push({
+                tempKey: `clippd_${tournamentNum}_${extracted.length}_${rIdx}`,
+                playerName: identity.athlete?.name || cleanPlayerName,
+                playerId: identity.athlete?.id || '',
+                matchType: identity.matchType,
+                roundNum: rIdx + 1,
+                strokes: defaultRoundPar + diff,
+                par: defaultRoundPar,
+                squad: rowSquad,
+                counted: rowSquad !== 'IND',
+                finishPos: posToken,
+                status: 'OK',
+                holes: []
+              });
+            }
+          });
+        });
+      }
+
+      if (extracted.length > 0) {
+        const withCounted = recalculateCount4Of5(extracted);
+        setStagedRows(withCounted);
+        setParseFeedback(
+          `Fetched ${withCounted.length} Gettysburg player-round scores directly from Clippd #${tournamentNum}! (Note: To also attach hole-by-hole 1–18 scores, expand the team card on Clippd and paste into Smart Paste.)`
+        );
+      } else {
+        setParseFeedback(
+          `Connected to Clippd #${tournamentNum}, but player rows are client-rendered. Click "Open Clippd #${tournamentNum}", copy the Gettysburg rows, and paste into Smart Paste below.`
+        );
+      }
+    } catch (err) {
+      setParseFeedback(
+        `Clippd fetch error: ${err?.message || 'Unable to reach Clippd'}. Use Smart Paste below.`
+      );
+    } finally {
+      setClippdFetching(false);
+    }
+  }
 
   // --- SMART CLIPPD / LEADERBOARD / HOLE-BY-HOLE PARSER ---
   function handleParseScoreboard() {
@@ -4675,34 +4835,48 @@ function TournamentIngestionSection({
 
           {ingestMode === 'clippd' ? (
             <div className="space-y-3">
-              {/* Optional Clippd Tournament URL Reference Bar */}
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="url"
-                  value={clippdUrl}
-                  onChange={(e) => setClippdUrl(e.target.value)}
-                  placeholder="Optional: Paste Clippd URL (e.g., https://scoreboard.clippd.com/tournaments/245586/scoring/team)"
-                  className="flex-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs"
-                />
-                {clippdIdMatch && (
-                  <a
-                    href={`https://scoreboard.clippd.com/tournaments/${clippdIdMatch[1]}/scoring/team`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 px-3 py-1.5 rounded-md text-xs font-bold shrink-0"
+              {/* Direct Clippd Tournament URL Auto-Puller Bar */}
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-3 space-y-2">
+                <div className="text-xs font-extrabold text-emerald-950">
+                  Direct Clippd Link Auto-Pull
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="url"
+                    value={clippdUrl}
+                    onChange={(e) => setClippdUrl(e.target.value)}
+                    placeholder="Paste Clippd URL (e.g., https://scoreboard.clippd.com/tournaments/245586/scoring/team)"
+                    className="flex-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={clippdFetching || !clippdIdMatch}
+                    onClick={handleFetchFromClippdUrl}
+                    className="inline-flex items-center justify-center gap-1.5 bg-emerald-900 hover:bg-emerald-800 disabled:opacity-40 text-white px-4 py-1.5 rounded-md text-xs font-extrabold shrink-0 cursor-pointer"
                   >
-                    Open Clippd #{clippdIdMatch[1]} {renderLucideIcon(ExternalLink, 'w-3.5 h-3.5')}
-                  </a>
-                )}
+                    {clippdFetching
+                      ? renderLucideIcon(RefreshCw, 'w-3.5 h-3.5 animate-spin')
+                      : renderLucideIcon(Download, 'w-3.5 h-3.5')}
+                    {clippdFetching ? 'Pulling Clippd...' : 'Pull Scores from Clippd Link'}
+                  </button>
+                  {clippdIdMatch && (
+                    <a
+                      href={`https://scoreboard.clippd.com/tournaments/${clippdIdMatch[1]}/scoring/team`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center justify-center gap-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 px-3 py-1.5 rounded-md text-xs font-bold shrink-0"
+                    >
+                      Open #{clippdIdMatch[1]} {renderLucideIcon(ExternalLink, 'w-3.5 h-3.5')}
+                    </a>
+                  )}
+                </div>
               </div>
 
               <p className="text-xs text-slate-600 leading-relaxed">
-                <strong>Fastest Hole-by-Hole Workflow:</strong> On Clippd&apos;s Team Leaderboard,
-                expand <strong>Gettysburg [A]</strong> (and <strong>Gettysburg [B]</strong>),
-                highlight the hole-by-hole table (including <code className="font-mono">Par</code> /{' '}
-                <code className="font-mono">Yards</code> rows and{' '}
-                <code className="font-mono">1..18 OUT IN RD</code>), and paste below. Also accepts
-                Clippd Player Leaderboard pastes!
+                <strong>Hole-by-Hole Backup / Expanded Card Paste:</strong> If you expand{' '}
+                <strong>Gettysburg [A]</strong> or <strong>Gettysburg [B]</strong> on Clippd to grab
+                18-hole hole-by-hole scores (<code className="font-mono">1..18 OUT IN RD</code>),
+                paste that table below to attach every hole score and detect Holes-in-One:
               </p>
 
               <textarea
