@@ -293,6 +293,25 @@ export default async function handler(req, res) {
             null;
           const rNum = Number(rObj?.roundId) || rIdx + 1;
 
+          // Skip cancelled/unplayed rounds (e.g., Clippd emits strokes: 0, thru: "0" or null, and scores: 0)
+          const rStatus = String(rObj?.playerStatus || '').toUpperCase();
+          const rThru = String(rObj?.thru ?? '').trim().toUpperCase();
+          const hasPlayedHoles =
+            rObj &&
+            Array.isArray(rObj.strokes) &&
+            rObj.strokes.some((sc) => Number(sc) > 0);
+          const rawGrossVal = Number(grossArray[rIdx]);
+
+          if (
+            rStatus === 'CANCELLED' ||
+            rStatus === 'CANCELED' ||
+            rStatus === 'NOT_STARTED' ||
+            rStatus === 'DNS' ||
+            (!hasPlayedHoles && (!rawGrossVal || rawGrossVal <= 0) && (rThru === '' || rThru === '0'))
+          ) {
+            continue;
+          }
+
           const roundCourse = coursesByRound[rNum] || null;
           const activeTemplate =
             roundCourse?.holes?.length === 18 ? roundCourse.holes : holeTemplate;
