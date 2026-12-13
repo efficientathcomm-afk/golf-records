@@ -164,15 +164,23 @@ export default async function handler(req, res) {
     let bTeamPlace = '';
     let totalTeams = 0;
 
-    // Count unique teams in team RSC payload
-    const uniqueTeamKeys = new Set();
-    const teamStandingsRegex = /"schoolId"\s*:\s*"(\d+)"[^}]*?"teamLabel"\s*:\s*"([^"]*)"/g;
-    let tm;
-    while ((tm = teamStandingsRegex.exec(rscTeamText)) !== null) {
-      uniqueTeamKeys.add(`${tm[1]}_${tm[2]}`);
+    // Count exact teams from teamLeaderboard.results (falling back to rendered <tr> rows)
+    const teamResultsMatch = rscTeamText.match(/"teamLeaderboard"\s*:\s*\{[\s\S]*?"results"\s*:\s*(\[[\s\S]*?\])\s*,\s*"tournamentId"/);
+    if (teamResultsMatch) {
+      try {
+        const teamResults = JSON.parse(teamResultsMatch[1]);
+        if (Array.isArray(teamResults) && teamResults.length > 0) {
+          totalTeams = teamResults.length;
+        }
+      } catch {
+        // fallback below
+      }
     }
-    if (uniqueTeamKeys.size > 0) {
-      totalTeams = uniqueTeamKeys.size;
+    if (!totalTeams && teamHtml) {
+      const trMatches = teamHtml.match(/<tr[^>]*data-key=/g);
+      if (trMatches && trMatches.length > 0) {
+        totalTeams = trMatches.length;
+      }
     }
 
     const isGettysburgNode = (node) => {
