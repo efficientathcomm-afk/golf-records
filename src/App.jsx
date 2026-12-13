@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
+import React, { useState, useMemo, useEffect } from 'react';
+import { initializeApp, getApps, getApp } from 'firebase/app';
+import { getAuth, signInAnonymously } from 'firebase/auth';
 import {
-  initializeFirestore,
+  getFirestore,
   collection,
   getDocs,
-  writeBatch,
   doc,
   setDoc,
   deleteDoc
@@ -52,12 +51,6 @@ const firebaseConfig = {
   measurementId: 'G-LJ8YTJ2X1C'
 };
 
-const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
-const auth = getAuth(app);
-const db = initializeFirestore(app, {
-  experimentalForceLongPolling: true
-});
-
 const GOLF_COLLECTIONS = {
   roster: 'golf_roster',
   courses: 'golf_courses',
@@ -65,13 +58,24 @@ const GOLF_COLLECTIONS = {
   rounds: 'golf_rounds'
 };
 
-/**
- * Safely writes a single Firestore document after attempting anonymous sign-in.
- */
-async function safeSetDoc(collectionName, docId, payload) {
-  await signInAnonymously(auth).catch(() => {});
-  await setDoc(doc(db, collectionName, docId), payload, { merge: true });
+let db = null;
+let auth = null;
+let firebaseInitError = '';
+
+try {
+  const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+  db = getFirestore(app);
+  auth = getAuth(app);
+} catch (err) {
+  firebaseInitError = err?.message || 'Failed to initialize Firebase app.';
 }
+
+const ensureSignedIn = async () => {
+  if (!auth) throw new Error('Firebase Auth instance was not initialized.');
+  if (auth.currentUser) return auth.currentUser;
+  const cred = await withTimeout(signInAnonymously(auth), 7000);
+  return cred.user;
+};
 
 const withTimeout = (promise, ms = 7000) =>
   new Promise((resolve, reject) => {
@@ -338,9 +342,11 @@ export default function App() {
 
     setLoading(true);
     setCloudStatus('syncing');
-    setCloudDetail('Reading golf_roster, golf_courses, golf_tournaments, and golf_rounds...');
+    setCloudDetail('Authenticating and reading golf_roster, golf_courses, golf_tournaments, and golf_rounds...');
 
     try {
+      await ensureSignedIn();
+
       const [rosterSnap, coursesSnap, tournamentsSnap, roundsSnap] = await withTimeout(
         Promise.all([
           getDocs(collection(db, GOLF_COLLECTIONS.roster)),
@@ -407,6 +413,7 @@ export default function App() {
     }
 
     try {
+      await ensureSignedIn();
       await withTimeout(setDoc(doc(db, collectionName, docId), payload), 7000);
       setCloudStatus('synced');
       setCloudDetail(`Confirmed write to ${collectionName}/${docId} in project golf-records.`);
@@ -537,6 +544,7 @@ export default function App() {
     }
 
     try {
+      await ensureSignedIn();
       await withTimeout(deleteDoc(doc(db, GOLF_COLLECTIONS.roster, id)), 7000);
       setCloudStatus('synced');
       setCloudDetail(`Deleted ${id} from ${GOLF_COLLECTIONS.roster}.`);
