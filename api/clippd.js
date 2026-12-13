@@ -340,26 +340,26 @@ export default async function handler(req, res) {
       );
       (routeMatches || []).forEach((r) => apiHints.add(r));
 
-      // Also fetch up to 4 Next.js static JS chunks from playerHtml to uncover the client XHR scorecard endpoint
-      const scriptSrcs = Array.from(
-      // Also fetch Next.js static JS chunks from playerHtml to uncover the client XHR scorecard endpoint
+      // Also fetch Next.js static JS chunks from playerHtml in parallel to uncover the client XHR scorecard endpoint
       const scriptSrcs = Array.from(
         new Set(playerHtml.match(/\/_next\/static\/chunks\/[^"'\\]+\.js/g) || [])
       );
-      for (const src of scriptSrcs.slice(0, 12)) {
-        try {
-          const jsResp = await fetch(`https://scoreboard.clippd.com${src}`, { headers });
-          if (jsResp.ok) {
-            const jsCode = await jsResp.text();
-            const foundEndpoints = jsCode.match(
-              /(?:https?:\/\/[a-zA-Z0-9.-]*(?:clippd|amazonaws)[a-zA-Z0-9./_-]+|["'`]\/(?:api|v1|v2|graphql|tournaments|scorecard)[a-zA-Z0-9./_-]{2,80}["'`]|scorecard[a-zA-Z0-9_/-]{0,40})/gi
-            );
-            (foundEndpoints || []).forEach((ep) => apiHints.add(ep.replace(/["'`]/g, '')));
+      await Promise.all(
+        scriptSrcs.slice(0, 12).map(async (src) => {
+          try {
+            const jsResp = await fetch(`https://scoreboard.clippd.com${src}`, { headers });
+            if (jsResp.ok) {
+              const jsCode = await jsResp.text();
+              const foundEndpoints = jsCode.match(
+                /(?:https?:\/\/[a-zA-Z0-9.-]*(?:clippd|amazonaws)[a-zA-Z0-9./_-]+|["'`]\/(?:api|v1|v2|graphql|tournaments|scorecard)[a-zA-Z0-9./_-]{2,80}["'`]|scorecard[a-zA-Z0-9_/-]{0,40})/gi
+              );
+              (foundEndpoints || []).forEach((ep) => apiHints.add(ep.replace(/["'`]/g, '')));
+            }
+          } catch {
+            // skip script fetch error
           }
-        } catch {
-          // skip script fetch error
-        }
-      }
+        })
+      );
 
       scorecardEndpointHint = `JS chunks scanned: ${scriptSrcs.length}; hints: ${
         Array.from(apiHints).slice(0, 18).join(' | ') || 'none matched'
