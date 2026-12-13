@@ -1,9 +1,11 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { initializeApp, getApps, getApp } from 'firebase/app';
+import React, { useEffect, useMemo, useState } from 'react';
+import { initializeApp, getApps } from 'firebase/app';
+import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import {
   getFirestore,
   collection,
   getDocs,
+  writeBatch,
   doc,
   setDoc,
   deleteDoc
@@ -50,43 +52,16 @@ const firebaseConfig = {
   measurementId: 'G-LJ8YTJ2X1C'
 };
 
+// Initialize Firebase
+const app = initializeApp(firebaseConfig);
+const analytics = getAnalytics(app);
+const db = getFirestore(app);
+
 const GOLF_COLLECTIONS = {
   roster: 'golf_roster',
   courses: 'golf_courses',
   tournaments: 'golf_tournaments',
   rounds: 'golf_rounds'
-};
-
-let db = null;
-let firebaseInitError = '';
-
-try {
-  const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-  db = getFirestore(app);
-} catch (err) {
-  firebaseInitError = err?.message || 'Failed to initialize Firebase app.';
-}
-
-const withTimeout = (promise, ms = 7000) =>
-  new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`Firestore request timed out after ${ms}ms.`));
-    }, ms);
-    promise
-      .then((val) => {
-        clearTimeout(timer);
-        resolve(val);
-      })
-      .catch((err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-  });
-
-const formatCloudError = (err) => {
-  if (!err) return 'Unknown Firestore error.';
-  const code = err.code ? `[${err.code}] ` : '';
-  return `${code}${err.message || String(err)}`;
 };
 
 // ============================================================================
