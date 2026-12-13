@@ -158,9 +158,10 @@ export default async function handler(req, res) {
       }
 
       // Player-level object matching Clippd's exact schema:
-      // { schoolId: "4038", schoolName: "Gettysburg [A]", teamLabel: "A", playerName: "Andrew Ekstrom", playerType: "team", scores: [-3, -3], holes: [...] }
+      // { schoolId: "4038", schoolName: "Gettysburg [A]", teamLabel: "A", playerId: "5378", playerName: "Andrew Ekstrom", playerType: "team", scores: [-3, -3], holes: [...] }
       if (isGettysburgNode(node) && node.playerName) {
         const playerName = String(node.playerName).trim();
+        const clippdPlayerId = node.playerId ? String(node.playerId) : '';
         const sName = String(node.schoolName || '');
         const tLabel = String(node.teamLabel || '').toUpperCase();
         const pType = String(node.playerType || '').toLowerCase();
@@ -219,6 +220,7 @@ export default async function handler(req, res) {
             const strokes = holeSum > 0 ? holeSum : defaultPar + diff;
 
             entries.push({
+              clippdPlayerId,
               playerName,
               squad,
               roundNum: rNum,
@@ -236,6 +238,90 @@ export default async function handler(req, res) {
     };
 
     candidateObjects.forEach(inspectNode);
+
+    // 3. Fetch individual player scorecard pages (/tournaments/{id}/scoring/player/{playerId})
+    // to extract 18-hole pars, yardages, and hole-by-hole strokes when main leaderboard has holes:[]
+    const uniquePlayerIds = Array.from(
+      new Set(entries.map((e) => e.clippdPlayerId).filter(Boolean))
+    );
+
+    if (uniquePlayerIds.length > 0 && entries.some((e) => !e.holes || e.holes.length !== 18)) {
+      const playerCardPages = await Promise.all(
+        uniquePlayerIds.map(async (pid) => {
+          try {
+            const pUrl = `https://scoreboard.clippd.com/tournaments/${cleanId}/scoring/player/${pid}`;
+            const resp = await fetch(pUrl, { headers });
+            if (!resp.ok) return { pid, rsc: '' };
+            const html = await resp.text();
+            return { pid, rsc: extractRscChunks(html) };
+          } catch {
+            return { pid, rsc: '' };
+          }
+        })
+      );
+
+      for (const { pid, rsc } of playerCardPages) {
+        if (!rsc) continue;
+        // Extract round/hole arrays inside this player's RSC payload
+        const holeArrays = [];
+        const holeRegex = /"holes"\s*:\s*(\[(?:\{[^\[\]]*\}|[\d,\s])+\])/g;
+        let hm;
+        while ((hm = holeRegex.exec(rsc)) !== null) {
+          try {
+            const parsedArr = JSON.parse(hm[1]);
+            if (Array.isArray(parsedArr) && parsedArr.length === 18) {
+              holeArrays.push(parsedArr);
+            }
+          } catch {
+            // skip malformed slice
+          }
+        }
+
+        if (holeArrays.length > 0) {
+          // Capture course 18-hole par & yardage template from the first populated 18-hole array
+          if (holeTemplate.length === 0 && typeof holeArrays[0][0] === 'object') {
+            holeTemplate = holeArrays[0].map((h, i) => ({
+              hole: i + 1,
+              par: Number(h.par) || 4,
+              yards: Number(h.yards || h.yardage || h.distance) || 0
+            }));
+          }
+
+          const playerEntries = entries
+            .filter((e) => e.clippdPlayerId === pid)
+            .sort((a, b) => a.roundNum - b.roundNum);
+
+          playerEntries.forEach((entry, idx) => {
+            const rawHoles = holeArrays[idx];
+            if (!rawHoles) return;
+            const builtHoles = rawHoles.map((h, hIdx) => {
+              if (typeof h === 'number') {
+                const tpl = holeTemplate[hIdx] || {};
+                return {
+                  hole: hIdx + 1,
+                  par: Number(tpl.par) || 4,
+                  yards: Number(tpl.yards) || 0,
+                  score: h
+                };
+              }
+              return {
+                hole: hIdx + 1,
+                par: Number(h?.par) || 4,
+                yards: Number(h?.yards || h?.yardage || h?.distance) || 0,
+                score: Number(h?.score ?? h?.strokes ?? h?.gross) || ''
+              };
+            });
+            const sumStrokes = builtHoles.reduce((s, h) => s + (Number(h.score) || 0), 0);
+            const sumPar = builtHoles.reduce((s, h) => s + (Number(h.par) || 0), 0);
+            if (sumStrokes > 0) {
+              entry.holes = builtHoles;
+              entry.strokes = sumStrokes;
+              if (sumPar >= 65 && sumPar <= 76) entry.par = sumPar;
+            }
+          });
+        }
+      }
+    }
 
     return res.status(200).json({
       tournamentId: cleanId,
