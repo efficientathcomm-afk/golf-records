@@ -1,5 +1,5 @@
 // Vercel Serverless Function: /api/clippd?tournamentId=245586
-// Fetches Clippd tournament pages & embedded Next.js hydration payloads server-side (no CORS)
+// Extracts Gettysburg team finishes, player round scores & hole-by-hole data from Clippd SSR HTML
 
 export default async function handler(req, res) {
   const { tournamentId } = req.query;
@@ -35,53 +35,139 @@ export default async function handler(req, res) {
     const teamHtml = teamResp.ok ? await teamResp.text() : '';
     const playerHtml = playerResp.ok ? await playerResp.text() : '';
 
-    // Inspect embedded __NEXT_DATA__ JSON if present in Clippd's SSR HTML
-    let nextData = null;
-    const nextMatch = (playerHtml || teamHtml).match(
-      /<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/i
-    );
-    if (nextMatch && nextMatch[1]) {
-      try {
-        nextData = JSON.parse(nextMatch[1]);
-      } catch {
-        nextData = null;
+    // 1. Extract all Next.js App Router RSC flight chunks: self.__next_f.push([1,"..."])
+    const extractRscChunks = (html) => {
+      const chunks = [];
+      const regex = /self\.__next_f\.push\(\[\s*\d+\s*,\s*"((?:\\.|[^"\\])*)"\s*\]\)/g;
+      let m;
+      while ((m = regex.exec(html)) !== null) {
+        try {
+          chunks.push(JSON.parse(`"${m[1]}"`));
+        } catch {
+          chunks.push(m[1]);
+        }
       }
-    }
+      return chunks.join('\n');
+    };
 
-    // Walk Next.js pageProps to extract any structured Gettysburg player/round/hole records
+    const rscTeamText = extractRscChunks(teamHtml);
+    const rscPlayerText = extractRscChunks(playerHtml);
+    const combinedRsc = `${rscPlayerText}\n${rscTeamText}`;
+
+    // 2. Scan embedded JSON objects inside RSC payload for Gettysburg player/team records
     const entries = [];
+    const seenKeys = new Set();
     let teamPlace = '';
     let bTeamPlace = '';
     let totalTeams = 0;
+    let holeTemplate = [];
 
-    const walkObject = (node) => {
+    // Extract balanced JSON objects/arrays around occurrences of "Gettysburg"
+    const extractJsonAroundKeyword = (sourceText, keywordRegex) => {
+      const objects = [];
+      let match;
+      while ((match = keywordRegex.exec(sourceText)) !== null) {
+        const hitIdx = match.index;
+        // Walk backwards to find enclosing '{'
+        let depth = 0;
+        let start = -1;
+        for (let i = hitIdx; i >= Math.max(0, hitIdx - 4000); i--) {
+          const ch = sourceText[i];
+          if (ch === '}') depth++;
+          else if (ch === '{') {
+            if (depth === 0) {
+              start = i;
+              break;
+            }
+            depth--;
+          }
+        }
+        if (start === -1) continue;
+
+        // Walk forwards to find matching '}'
+        depth = 0;
+        let end = -1;
+        for (let i = start; i < Math.min(sourceText.length, start + 12000); i++) {
+          const ch = sourceText[i];
+          if (ch === '{') depth++;
+          else if (ch === '}') {
+            depth--;
+            if (depth === 0) {
+              end = i + 1;
+              break;
+            }
+          }
+        }
+        if (end > start) {
+          try {
+            objects.push(JSON.parse(sourceText.slice(start, end)));
+          } catch {
+            // ignore partial fragment
+          }
+        }
+      }
+      return objects;
+    };
+
+    const candidateObjects = extractJsonAroundKeyword(combinedRsc, /gettysburg/gi);
+
+    const inspectNode = (node) => {
       if (!node || typeof node !== 'object') return;
       if (Array.isArray(node)) {
-        node.forEach(walkObject);
+        node.forEach(inspectNode);
         return;
       }
 
-      // Detect team objects with Gettysburg name
-      const possibleTeamName = String(
-        node.teamName || node.schoolName || node.name || node.team?.name || ''
+      // Check for course hole pars/yardages array
+      if (
+        Array.isArray(node.holes) &&
+        node.holes.length === 18 &&
+        holeTemplate.length === 0 &&
+        node.holes[0]?.par
+      ) {
+        holeTemplate = node.holes.map((h, i) => ({
+          hole: i + 1,
+          par: Number(h.par) || 4,
+          yards: Number(h.yards || h.yardage || h.distance) || 0
+        }));
+      }
+
+      const teamLabel = String(
+        node.teamName ||
+          node.schoolName ||
+          node.team?.name ||
+          node.team?.displayName ||
+          node.displayName ||
+          node.name ||
+          ''
       );
-      if (/gettysburg/i.test(possibleTeamName)) {
+
+      // Capture Gettysburg team standing
+      if (/gettysburg/i.test(teamLabel) && !node.firstName && !node.playerName) {
         const pos = node.position || node.rank || node.place || node.pos;
-        if (pos && /[\[(]b[\])]/i.test(possibleTeamName)) {
-          bTeamPlace = String(pos);
-        } else if (pos && !teamPlace) {
-          teamPlace = String(pos);
+        if (pos) {
+          if (/[\[(]b[\])]/i.test(teamLabel)) bTeamPlace = String(pos);
+          else if (!teamPlace) teamPlace = String(pos);
         }
       }
 
-      // Detect player leaderboard objects belonging to Gettysburg
+      // Capture Gettysburg player round data
       const playerTeam = String(
-        node.teamName || node.team?.name || node.school || node.teamLabel || ''
+        node.teamName ||
+          node.team?.name ||
+          node.team?.displayName ||
+          node.schoolName ||
+          node.school ||
+          ''
       );
       const playerName = String(
         node.playerName ||
           node.fullName ||
           (node.firstName && node.lastName ? `${node.firstName} ${node.lastName}` : '') ||
+          (node.player?.firstName && node.player?.lastName
+            ? `${node.player.firstName} ${node.player.lastName}`
+            : '') ||
+          node.player?.name ||
           ''
       ).trim();
 
@@ -90,43 +176,67 @@ export default async function handler(req, res) {
         if (/[\[(]b[\])]/i.test(playerTeam)) squad = 'B';
         else if (/[\[(]ind[\])]/i.test(playerTeam)) squad = 'IND';
 
-        const roundsList = node.rounds || node.roundScores || node.scores || [];
-        if (Array.isArray(roundsList) && roundsList.length > 0) {
-          roundsList.forEach((rd, idx) => {
-            const strokes = Number(rd.strokes ?? rd.gross ?? rd.score ?? rd);
-            const par = Number(rd.par ?? node.par ?? 72);
-            if (!Number.isNaN(strokes) && strokes >= 55 && strokes <= 130) {
-              const rawHoles = Array.isArray(rd.holes) ? rd.holes : [];
-              const holes =
-                rawHoles.length === 18
-                  ? rawHoles.map((h, hIdx) => ({
-                      hole: hIdx + 1,
-                      par: Number(h.par) || 4,
-                      yards: Number(h.yards || h.yardage) || 0,
-                      score: Number(h.score || h.strokes) || ''
-                    }))
-                  : [];
+        const roundsArr =
+          node.rounds || node.roundScores || node.playerRounds || node.scores || [];
+        if (Array.isArray(roundsArr) && roundsArr.length > 0) {
+          roundsArr.forEach((rd, idx) => {
+            const rNum = Number(rd.roundNumber || rd.round || rd.roundIndex || idx + 1);
+            const rawStrokes = rd.strokes ?? rd.gross ?? rd.score ?? rd.totalStrokes;
+            const parVal = Number(rd.par ?? rd.coursePar ?? node.par ?? 72);
+            const toParVal = rd.toPar ?? rd.scoreToPar;
 
-              entries.push({
-                playerName,
-                squad,
-                roundNum: Number(rd.roundNumber || rd.round || idx + 1),
-                strokes,
-                par,
-                finishPos: String(node.position || node.rank || ''),
-                status: rd.status || 'OK',
-                holes
-              });
+            let strokes = Number(rawStrokes);
+            if ((Number.isNaN(strokes) || strokes < 50) && toParVal !== undefined) {
+              const diff = toParVal === 'E' ? 0 : Number(toParVal);
+              if (!Number.isNaN(diff)) strokes = parVal + diff;
+            }
+
+            if (!Number.isNaN(strokes) && strokes >= 55 && strokes <= 135) {
+              const dedupeKey = `${playerName}__${squad}__R${rNum}`;
+              if (!seenKeys.has(dedupeKey)) {
+                seenKeys.add(dedupeKey);
+                const rawHoles = Array.isArray(rd.holes) ? rd.holes : [];
+                const holes =
+                  rawHoles.length === 18
+                    ? rawHoles.map((h, hIdx) => ({
+                        hole: hIdx + 1,
+                        par: Number(h.par) || 4,
+                        yards: Number(h.yards || h.yardage) || 0,
+                        score: Number(h.score ?? h.strokes) || ''
+                      }))
+                    : [];
+
+                entries.push({
+                  playerName,
+                  squad,
+                  roundNum: rNum,
+                  strokes,
+                  par: parVal,
+                  finishPos: String(node.position || node.rank || ''),
+                  status: rd.status || 'OK',
+                  holes
+                });
+              }
             }
           });
         }
       }
 
-      Object.values(node).forEach(walkObject);
+      Object.values(node).forEach(inspectNode);
     };
 
-    if (nextData?.props?.pageProps) {
-      walkObject(nextData.props.pageProps);
+    candidateObjects.forEach(inspectNode);
+
+    // 3. Diagnostic sample around "Gettysburg" in RSC/HTML if entries is still 0
+    let sampleContext = '';
+    const gIdx = combinedRsc.search(/gettysburg/i);
+    if (gIdx >= 0) {
+      sampleContext = combinedRsc.slice(Math.max(0, gIdx - 120), gIdx + 380);
+    } else {
+      const htmlIdx = playerHtml.search(/gettysburg/i);
+      if (htmlIdx >= 0) {
+        sampleContext = playerHtml.slice(Math.max(0, htmlIdx - 120), htmlIdx + 380);
+      }
     }
 
     return res.status(200).json({
@@ -134,15 +244,13 @@ export default async function handler(req, res) {
       teamPlace,
       bTeamPlace,
       totalTeams,
+      holeTemplate,
       entries,
       teamHtml,
       playerHtml,
-      hasNextData: Boolean(nextData),
       debugNote:
         entries.length === 0
-          ? `Fetched Clippd #${cleanId} (teamHtml: ${teamHtml.length} bytes, playerHtml: ${playerHtml.length} bytes, __NEXT_DATA__: ${Boolean(
-              nextData
-            )}).`
+          ? `RSC chunks: ${rscPlayerText.length} bytes, candidate objects: ${candidateObjects.length}. Sample: ${sampleContext}`
           : ''
     });
   } catch (err) {
