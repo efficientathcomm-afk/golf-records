@@ -143,8 +143,6 @@ const INITIAL_ROSTER = [
     id: 'plr-m1',
     gender: 'M',
     name: 'Daniel Casanta',
-    firstName: 'Daniel',
-    lastName: 'Casanta',
     classYear: 'Sr.',
     hometown: 'Southbury, Conn.',
     highSchool: 'Pomperaug',
@@ -158,8 +156,6 @@ const INITIAL_ROSTER = [
     id: 'plr-m2',
     gender: 'M',
     name: 'Patrick Kilcoyne',
-    firstName: 'Patrick',
-    lastName: 'Kilcoyne',
     classYear: 'Jr.',
     hometown: 'Belmont, Mass.',
     highSchool: 'Belmont Hill',
@@ -173,8 +169,6 @@ const INITIAL_ROSTER = [
     id: 'plr-m3',
     gender: 'M',
     name: 'Christian Deussing',
-    firstName: 'Christian',
-    lastName: 'Deussing',
     classYear: 'So.',
     hometown: 'Doylestown, Pa.',
     highSchool: 'Central Bucks West',
@@ -188,8 +182,6 @@ const INITIAL_ROSTER = [
     id: 'plr-w1',
     gender: 'W',
     name: 'Ava Nicoletti',
-    firstName: 'Ava',
-    lastName: 'Nicoletti',
     classYear: 'Sr.',
     hometown: 'Haddonfield, N.J.',
     highSchool: 'Haddonfield Memorial',
@@ -203,8 +195,6 @@ const INITIAL_ROSTER = [
     id: 'plr-w2',
     gender: 'W',
     name: 'Chloe Dunham',
-    firstName: 'Chloe',
-    lastName: 'Dunham',
     classYear: 'Jr.',
     hometown: 'Basking Ridge, N.J.',
     highSchool: 'Ridge',
@@ -218,8 +208,6 @@ const INITIAL_ROSTER = [
     id: 'plr-w3',
     gender: 'W',
     name: 'Ella Babcock',
-    firstName: 'Ella',
-    lastName: 'Babcock',
     classYear: 'So.',
     hometown: 'Westfield, N.J.',
     highSchool: 'Westfield',
@@ -288,6 +276,21 @@ const formatDateMDYYYY = (isoStr) => {
   const [y, m, d] = isoStr.split('-');
   if (!y || !m || !d) return isoStr;
   return `${Number(m)}/${Number(d)}/${y}`;
+};
+
+// Extract final surname token for alphabetical sorting from a single canonical name
+const getSortLastName = (fullName = '') => {
+  const parts = fullName.trim().split(/\s+/);
+  return parts.length > 0 ? parts[parts.length - 1] : '';
+};
+
+// Generate standard scoreboard aliases ("D. Casanta", "Casanta, Daniel") from a single name
+const buildNameAliases = (fullName = '') => {
+  const parts = fullName.trim().split(/\s+/);
+  if (parts.length < 2) return [];
+  const first = parts[0];
+  const last = parts.slice(1).join(' ');
+  return [`${first[0]}. ${last}`, `${last}, ${first}`];
 };
 
 // ============================================================================
@@ -430,7 +433,11 @@ export default function App() {
   const genderRoster = useMemo(() => {
     return roster
       .filter((p) => p.gender === gender)
-      .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
+      .sort(
+        (a, b) =>
+          getSortLastName(a.name).localeCompare(getSortLastName(b.name)) ||
+          (a.name || '').localeCompare(b.name || '')
+      );
   }, [roster, gender]);
 
   const seasonRoster = useMemo(() => {
@@ -507,22 +514,19 @@ export default function App() {
 
   // --- CRUD HANDLERS (Local state + Firestore persistence) ---
   const handleAddPlayer = async (playerObj) => {
-    const first = playerObj.firstName.trim();
-    const last = playerObj.lastName.trim();
-    if (!first || !last) return;
+    const cleanName = (playerObj.name || '').trim().replace(/\s+/g, ' ');
+    if (!cleanName) return;
     const newEntry = {
       id: `plr-${gender.toLowerCase()}-${Date.now()}`,
       gender,
-      name: `${first} ${last}`,
-      firstName: first,
-      lastName: last,
+      name: cleanName,
       classYear: playerObj.classYear || 'Fr.',
       hometown: playerObj.hometown?.trim() || '',
       highSchool: playerObj.highSchool?.trim() || '',
       major: playerObj.major?.trim() || '',
       pronunciation: playerObj.pronunciation?.trim() || '',
       seasons: [selectedSeason === 'ALL' ? '2026-27' : selectedSeason],
-      aliases: [`${first[0]}. ${last}`, `${last}, ${first}`],
+      aliases: buildNameAliases(cleanName),
       active: true
     };
     setRoster((prev) => [...prev, newEntry]);
@@ -1297,8 +1301,7 @@ function MasterDataSection({
   onAddTournament
 }) {
   const [playerForm, setPlayerForm] = useState({
-    firstName: '',
-    lastName: '',
+    name: '',
     classYear: 'Fr.',
     hometown: '',
     highSchool: '',
@@ -1371,8 +1374,7 @@ function MasterDataSection({
               e.preventDefault();
               onAddPlayer(playerForm);
               setPlayerForm({
-                firstName: '',
-                lastName: '',
+                name: '',
                 classYear: 'Fr.',
                 hometown: '',
                 highSchool: '',
@@ -1380,23 +1382,15 @@ function MasterDataSection({
                 pronunciation: ''
               });
             }}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200"
           >
             <input
               type="text"
               required
-              placeholder="First Name *"
-              value={playerForm.firstName}
-              onChange={(e) => setPlayerForm({ ...playerForm, firstName: e.target.value })}
-              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
-            />
-            <input
-              type="text"
-              required
-              placeholder="Last Name *"
-              value={playerForm.lastName}
-              onChange={(e) => setPlayerForm({ ...playerForm, lastName: e.target.value })}
-              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+              placeholder="Full Name (e.g. Daniel Casanta) *"
+              value={playerForm.name}
+              onChange={(e) => setPlayerForm({ ...playerForm, name: e.target.value })}
+              className="lg:col-span-2 text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
             />
             <select
               value={playerForm.classYear}
@@ -1430,19 +1424,21 @@ function MasterDataSection({
               onChange={(e) => setPlayerForm({ ...playerForm, major: e.target.value })}
               className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
             />
-            <input
-              type="text"
-              placeholder="Pronunciation"
-              value={playerForm.pronunciation}
-              onChange={(e) => setPlayerForm({ ...playerForm, pronunciation: e.target.value })}
-              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
-            />
-            <button
-              type="submit"
-              className="bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold rounded px-3 py-2 inline-flex items-center justify-center gap-1 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Golfer
-            </button>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                placeholder="Pronunciation"
+                value={playerForm.pronunciation}
+                onChange={(e) => setPlayerForm({ ...playerForm, pronunciation: e.target.value })}
+                className="w-full text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+              />
+              <button
+                type="submit"
+                className="bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold rounded px-3 py-2 inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add
+              </button>
+            </div>
           </form>
 
           <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -1460,7 +1456,7 @@ function MasterDataSection({
                 {genderRoster.map((p) => (
                   <tr key={p.id} className="hover:bg-slate-50">
                     <td className="py-2.5 px-3 font-bold text-slate-900">
-                      {p.lastName}, {p.firstName}
+                      {p.name}
                       {p.pronunciation && (
                         <span className="ml-1.5 text-[11px] font-normal italic text-slate-400">
                           ({p.pronunciation})
@@ -1777,7 +1773,7 @@ function TournamentIngestionSection({
               <option value="">-- Select Golfer --</option>
               {genderRoster.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.lastName}, {p.firstName}
+                  {p.name}
                 </option>
               ))}
             </select>
@@ -1895,7 +1891,7 @@ function EventScorecardsSection({ gender, seasonComps, seasonRounds, genderRoste
                       {rows.map((row, i) => (
                         <tr key={row.player?.id || i}>
                           <td className="py-2 px-3 font-bold text-slate-900">
-                            {row.player ? `${row.player.firstName} ${row.player.lastName}` : 'Unknown'}
+                            {row.player?.name || 'Unknown'}
                           </td>
                           <td className="py-2 px-3 text-center">{row.r1 ?? '—'}</td>
                           <td className="py-2 px-3 text-center">{row.r2 ?? '—'}</td>
