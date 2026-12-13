@@ -5015,6 +5015,7 @@ function TournamentIngestionSection({
                 <tr className="border-b border-slate-200 uppercase text-slate-500">
                   <th className="py-2 px-2 text-left">Golfer (Roster Link)</th>
                   <th className="py-2 px-2 text-center">Squad</th>
+                  <th className="py-2 px-2 text-center">Finish</th>
                   <th className="py-2 px-2 text-center">Rd</th>
                   <th className="py-2 px-2 text-center">Strokes</th>
                   <th className="py-2 px-2 text-center">Par</th>
@@ -5097,74 +5098,19 @@ function TournamentIngestionSection({
                         </td>
 
                         <td className="py-2 px-2 text-center">
-                          <select
-                            value={row.roundNum}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              const next = stagedRows.map((r, i) =>
-                                i === idx ? { ...r, roundNum: val } : r
-                              );
-                              setStagedRows(recalculateCount4Of5(next));
-                            }}
-                            className="rounded border border-slate-300 px-1.5 py-1 text-xs bg-white"
-                          >
-                            {[1, 2, 3, 4].map((n) => (
-                              <option key={n} value={n}>
-                                R{n}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-
-                        <td className="py-2 px-2 text-center">
                           <input
-                            type="number"
-                            disabled={row.status !== 'OK'}
-                            value={row.strokes}
+                            type="text"
+                            value={row.finishPos || ''}
                             onChange={(e) => {
-                              const val = Number(e.target.value) || 0;
-                              const next = stagedRows.map((r, i) =>
-                                i === idx ? { ...r, strokes: val } : r
-                              );
-                              setStagedRows(recalculateCount4Of5(next));
-                            }}
-                            className="w-16 text-center rounded border border-slate-300 px-1.5 py-1 text-xs font-extrabold text-emerald-950 disabled:bg-slate-100"
-                          />
-                        </td>
-
-                        <td className="py-2 px-2 text-center">
-                          <input
-                            type="number"
-                            value={row.par}
-                            onChange={(e) => {
-                              const val = Number(e.target.value) || 72;
-                              setStagedRows((prev) =>
-                                prev.map((r, i) => (i === idx ? { ...r, par: val } : r))
-                              );
-                            }}
-                            className="w-14 text-center rounded border border-slate-300 px-1.5 py-1 text-xs"
-                          />
-                        </td>
-
-                        <td className="py-2 px-2 text-center font-bold">
-                          {row.status === 'OK'
-                            ? formatToPar(Number(row.strokes) - Number(row.par))
-                            : row.status}
-                        </td>
-
-                        <td className="py-2 px-2 text-center">
-                          <input
-                            type="checkbox"
-                            disabled={row.squad === 'IND' || row.status !== 'OK'}
-                            checked={Boolean(row.counted)}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
+                              const val = e.target.value;
                               setStagedRows((prev) =>
                                 prev.map((r, i) =>
-                                  i === idx ? { ...r, counted: checked } : r
+                                  i === idx ? { ...r, finishPos: val } : r
                                 )
                               );
                             }}
+                            placeholder="—"
+                            className="w-14 text-center rounded border border-slate-300 px-1.5 py-1 text-xs font-bold text-slate-800"
                           />
                         </td>
 
@@ -5233,7 +5179,7 @@ function TournamentIngestionSection({
                       {/* Expandable 18-Hole Hole-by-Hole Scorecard Drawer */}
                       {isExpanded && (
                         <tr className="bg-slate-50">
-                          <td colSpan={10} className="p-3">
+                          <td colSpan={11} className="p-3">
                             <div className="overflow-x-auto border border-slate-200 rounded-lg bg-white p-2">
                               <table className="w-full text-[11px] border-collapse">
                                 <thead>
@@ -5551,8 +5497,11 @@ function EventScorecardsSection({
               const holeCards = sorted.filter(
                 (r) => Array.isArray(r.holes) && r.holes.length === 18
               );
+              const finishPos =
+                sorted.find((r) => String(r.finishPos || '').trim() !== '')?.finishPos || '';
               return {
                 ...entry,
+                finishPos,
                 r1: sorted.find((r) => r.roundNum === 1)?.strokes ?? null,
                 r2: sorted.find((r) => r.roundNum === 2)?.strokes ?? null,
                 r3: sorted.find((r) => r.roundNum === 3)?.strokes ?? null,
@@ -5667,6 +5616,7 @@ function EventScorecardsSection({
                   <table className="w-full text-xs text-left">
                     <thead className="bg-slate-50 text-slate-500 uppercase border-b">
                       <tr>
+                        <th className="py-2 px-2 text-center">Pos</th>
                         <th className="py-2 px-3">Golfer</th>
                         <th className="py-2 px-2 text-center">Squad</th>
                         <th className="py-2 px-3 text-center">R1</th>
@@ -5683,6 +5633,9 @@ function EventScorecardsSection({
                         return (
                           <React.Fragment key={row.key}>
                             <tr className="hover:bg-slate-50">
+                              <td className="py-2 px-2 text-center font-extrabold text-slate-600">
+                                {row.finishPos || '—'}
+                              </td>
                               <td className="py-2 px-3 font-bold text-slate-900">
                                 {row.player?.name || 'Unknown'}
                               </td>
@@ -5724,7 +5677,7 @@ function EventScorecardsSection({
                             </tr>
                             {isOpen && (
                               <tr className="bg-slate-50">
-                                <td colSpan={8} className="p-3 space-y-2">
+                                <td colSpan={9} className="p-3 space-y-2">
                                   {row.holeCards.map((rd) => {
                                     const out = rd.holes
                                       .slice(0, 9)
