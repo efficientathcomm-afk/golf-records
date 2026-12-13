@@ -5115,6 +5115,84 @@ function TournamentIngestionSection({
                         </td>
 
                         <td className="py-2 px-2 text-center">
+                          <input
+                            type="number"
+                            min="1"
+                            max="4"
+                            value={row.roundNum}
+                            onChange={(e) => {
+                              const val = Number(e.target.value) || 1;
+                              const next = stagedRows.map((r, i) =>
+                                i === idx ? { ...r, roundNum: val } : r
+                              );
+                              setStagedRows(recalculateCount4Of5(next));
+                            }}
+                            className="w-12 text-center rounded border border-slate-300 px-1 py-1 text-xs font-bold text-slate-800"
+                          />
+                        </td>
+
+                        <td className="py-2 px-2 text-center">
+                          <input
+                            type="number"
+                            min="45"
+                            max="150"
+                            disabled={row.status !== 'OK'}
+                            value={row.status === 'OK' ? row.strokes : ''}
+                            onChange={(e) => {
+                              const val = Number(e.target.value) || 0;
+                              const next = stagedRows.map((r, i) =>
+                                i === idx ? { ...r, strokes: val } : r
+                              );
+                              setStagedRows(recalculateCount4Of5(next));
+                            }}
+                            className="w-14 text-center rounded border border-slate-300 px-1.5 py-1 text-xs font-extrabold text-emerald-950 disabled:bg-slate-100"
+                          />
+                        </td>
+
+                        <td className="py-2 px-2 text-center">
+                          <input
+                            type="number"
+                            min="60"
+                            max="80"
+                            value={row.par || defaultRoundPar}
+                            onChange={(e) => {
+                              const val = Number(e.target.value) || 72;
+                              setStagedRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, par: val } : r))
+                              );
+                            }}
+                            className="w-14 text-center rounded border border-slate-300 px-1.5 py-1 text-xs text-slate-700"
+                          />
+                        </td>
+
+                        <td className="py-2 px-2 text-center font-bold">
+                          {row.status === 'OK' && Number(row.strokes) > 0
+                            ? formatToPar(Number(row.strokes) - (Number(row.par) || 72))
+                            : '—'}
+                        </td>
+
+                        <td className="py-2 px-2 text-center">
+                          {row.squad === 'IND' || row.status !== 'OK' ? (
+                            <span className="text-slate-400">—</span>
+                          ) : (
+                            <input
+                              type="checkbox"
+                              checked={Boolean(row.counted)}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setStagedRows((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, counted: checked } : r
+                                  )
+                                );
+                              }}
+                              title="Counted toward 4-of-5 team score"
+                              className="cursor-pointer"
+                            />
+                          )}
+                        </td>
+
+                        <td className="py-2 px-2 text-center">
                           <select
                             value={row.status}
                             onChange={(e) => {
