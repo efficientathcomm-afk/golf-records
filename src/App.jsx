@@ -52,22 +52,18 @@ const firebaseConfig = {
   measurementId: 'G-LJ8YTJ2X1C'
 };
 
+const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
+const auth = getAuth(app);
+const db = initializeFirestore(app, {
+  experimentalForceLongPolling: true
+});
+
 const GOLF_COLLECTIONS = {
   roster: 'golf_roster',
   courses: 'golf_courses',
   tournaments: 'golf_tournaments',
   rounds: 'golf_rounds'
 };
-
-let db = null;
-let firebaseInitError = '';
-
-try {
-  const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-  db = getFirestore(app);
-} catch (err) {
-  firebaseInitError = err?.message || 'Failed to initialize Firebase app.';
-}
 
 const withTimeout = (promise, ms = 7000) =>
   new Promise((resolve, reject) => {
