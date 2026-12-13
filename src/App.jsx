@@ -1403,12 +1403,19 @@ export default function App() {
 
     // 4. Build round documents (replacing any existing rounds for the same tournament + roundNum + playerId)
     const builtRounds = [];
+    const seenStagedRoundKeys = new Set();
     const targetRoundNums = new Set();
 
     stagedRounds.forEach((row, idx) => {
       const pid = resolvedPlayerIdMap[row.tempKey];
       if (!pid) return;
       const rNum = Number(row.roundNum) || 1;
+      const squad = row.squad || 'A'; // 'A' | 'B' | 'IND'
+      const role = squad === 'IND' ? 'ind' : 'team';
+      const dedupeKey = `${tournamentId}__${rNum}__${pid}__${squad}`;
+      if (seenStagedRoundKeys.has(dedupeKey)) return;
+      seenStagedRoundKeys.add(dedupeKey);
+
       targetRoundNums.add(rNum);
 
       const inferredRoundDate =
@@ -1427,9 +1434,6 @@ export default function App() {
           : null;
 
       if (row.status === 'OK' && (!finalStrokes || Number.isNaN(finalStrokes))) return;
-
-      const squad = row.squad || 'A'; // 'A' | 'B' | 'IND'
-      const role = squad === 'IND' ? 'ind' : 'team';
 
       builtRounds.push({
         id: `rd_${gender.toLowerCase()}_${tournamentId}_r${rNum}_${pid}_${Date.now()}_${idx}`,
@@ -5541,17 +5545,7 @@ function EventScorecardsSection({
           Expand any golfer with a saved 18-hole card to inspect Front 9 / Back 9 splits and hole scores.
         </p>
       </div>
-
-      {seasonComps.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-          No tournaments scheduled for this season filter.
-        </div>
-      ) : (
-        seasonComps.map((t) => {
-          const crs = courseMap[t.courseId];
-          const tRounds = seasonRounds.filter((r) => r.tournamentId === t.id);
-
-          // Group rounds by (playerId + squad)
+          // Group rounds by (playerId + squad) and deduplicate any leftover rounds per roundNum
           const byEntry = {};
           tRounds.forEach((r) => {
             const sq = r.squad || (r.role === 'ind' ? 'IND' : 'A');
@@ -5561,15 +5555,24 @@ function EventScorecardsSection({
                 key,
                 player: playerMap[r.playerId],
                 squad: sq,
-                rounds: []
+                roundsByNum: {}
               };
             }
-            byEntry[key].rounds.push(r);
+            const rNum = Number(r.roundNum) || 1;
+            const prevForRound = byEntry[key].roundsByNum[rNum];
+            const rHasHoles = Array.isArray(r.holes) && r.holes.length === 18;
+            const prevHasHoles =
+              Array.isArray(prevForRound?.holes) && prevForRound.holes.length === 18;
+            if (!prevForRound || (rHasHoles && !prevHasHoles)) {
+              byEntry[key].roundsByNum[rNum] = r;
+            }
           });
 
           const rows = Object.values(byEntry)
             .map((entry) => {
-              const sorted = [...entry.rounds].sort((a, b) => a.roundNum - b.roundNum);
+              const sorted = Object.values(entry.roundsByNum).sort(
+                (a, b) => (Number(a.roundNum) || 1) - (Number(b.roundNum) || 1)
+              );
               const total = sorted.reduce((s, r) => s + r.strokes, 0);
               const totalPar = sorted.reduce((s, r) => s + r.par, 0);
               const holeCards = sorted.filter(
@@ -5579,10 +5582,11 @@ function EventScorecardsSection({
                 sorted.find((r) => String(r.finishPos || '').trim() !== '')?.finishPos || '';
               return {
                 ...entry,
+                rounds: sorted,
                 finishPos,
-                r1: sorted.find((r) => r.roundNum === 1)?.strokes ?? null,
-                r2: sorted.find((r) => r.roundNum === 2)?.strokes ?? null,
-                r3: sorted.find((r) => r.roundNum === 3)?.strokes ?? null,
+                r1: sorted.find((r) => Number(r.roundNum) === 1)?.strokes ?? null,
+                r2: sorted.find((r) => Number(r.roundNum) === 2)?.strokes ?? null,
+                r3: sorted.find((r) => Number(r.roundNum) === 3)?.strokes ?? null,
                 total,
                 toPar: total - totalPar,
                 holeCards
@@ -5592,11 +5596,11 @@ function EventScorecardsSection({
 
           // Compute Count 4-of-5 Team Round & Tournament Totals for Squad A and Squad B
           const buildSquadSummary = (squadCode) => {
-            const sqRounds = tRounds.filter(
-              (r) =>
-                (r.squad || (r.role === 'ind' ? 'IND' : 'A')) === squadCode &&
-                r.counted &&
-                r.status === 'OK'
+            const dedupedSquadRounds = Object.values(byEntry)
+              .filter((e) => e.squad === squadCode)
+              .flatMap((e) => Object.values(e.roundsByNum));
+            const sqRounds = dedupedSquadRounds.filter(
+              (r) => r.counted && r.status === 'OK'
             );
             if (sqRounds.length === 0) return null;
             const roundNums = Array.from(new Set(sqRounds.map((r) => Number(r.roundNum) || 1))).sort(
