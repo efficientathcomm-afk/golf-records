@@ -373,6 +373,8 @@ export default async function handler(req, res) {
           } catch {
             // skip script fetch error
           }
+        })
+      );
       scorecardEndpointHint = `TeamSample: ${teamNodeSample || 'none'} | Hints: ${
         Array.from(apiHints)
           .filter((h) => !h.includes('cloudinary'))
