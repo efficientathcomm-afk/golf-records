@@ -1,4 +1,13 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import { initializeApp, getApps, getApp } from 'firebase/app';
+import {
+  getFirestore,
+  collection,
+  getDocs,
+  doc,
+  setDoc,
+  deleteDoc
+} from 'firebase/firestore';
 import {
   Flag,
   Search,
@@ -27,6 +36,58 @@ import {
   TrendingDown,
   FileText
 } from 'lucide-react';
+
+// ============================================================================
+// 0. FIREBASE FIRESTORE INITIALIZATION (SAFE TRY/CATCH + TIMEOUT GUARD)
+// ============================================================================
+const firebaseConfig = {
+  apiKey: 'AIzaSyBl6JDq-G70zBHYkfvu1kR5ZkatZxwH6-c',
+  authDomain: 'golf-records.firebaseapp.com',
+  projectId: 'golf-records',
+  storageBucket: 'golf-records.firebasestorage.app',
+  messagingSenderId: '793836298586',
+  appId: '1:793836298586:web:11a2cfdfcc3c54762a1363',
+  measurementId: 'G-LJ8YTJ2X1C'
+};
+
+const GOLF_COLLECTIONS = {
+  roster: 'golf_roster',
+  courses: 'golf_courses',
+  tournaments: 'golf_tournaments',
+  rounds: 'golf_rounds'
+};
+
+let db = null;
+let firebaseInitError = '';
+
+try {
+  const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+  db = getFirestore(app);
+} catch (err) {
+  firebaseInitError = err?.message || 'Failed to initialize Firebase app.';
+}
+
+const withTimeout = (promise, ms = 7000) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Firestore request timed out after ${ms}ms.`));
+    }, ms);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+
+const formatCloudError = (err) => {
+  if (!err) return 'Unknown Firestore error.';
+  const code = err.code ? `[${err.code}] ` : '';
+  return `${code}${err.message || String(err)}`;
+};
 
 // ============================================================================
 // 1. INITIAL SEED DATA & CONSTANTS (Strictly Partitioned by gender: 'M' | 'W')
@@ -230,9 +291,14 @@ export default function App() {
   const [selectedSeason, setSelectedSeason] = useState('2026-27');
   const [termFilter, setTermFilter] = useState('ALL'); // 'ALL' | 'FALL' | 'SPRING'
 
-  // --- CLOUD SYNC & UI FEEDBACK STATE ---
-  const [cloudStatus, setCloudStatus] = useState('synced'); // 'synced' | 'syncing' | 'error'
-  const [loading, setLoading] = useState(false);
+  // --- CLOUD SYNC & UI FEEDBACK STATE (Never falsely 'synced' before verified read) ---
+  const [cloudStatus, setCloudStatus] = useState(db ? 'syncing' : 'error'); // 'synced' | 'syncing' | 'error' | 'offline'
+  const [cloudDetail, setCloudDetail] = useState(
+    db
+      ? 'Connecting to Firestore project golf-records...'
+      : firebaseInitError || 'Firebase Firestore unavailable.'
+  );
+  const [loading, setLoading] = useState(Boolean(db));
   const [statusBanner, setStatusBanner] = useState('');
   const [globalSearch, setGlobalSearch] = useState('');
   const [inspectedAthlete, setInspectedAthlete] = useState(null);
@@ -245,17 +311,109 @@ export default function App() {
   const [tournaments, setTournaments] = useState(INITIAL_TOURNAMENTS);
   const [rounds, setRounds] = useState(INITIAL_ROUNDS);
 
-  // --- SIMULATED CLOUD REFRESH HANDLER ---
-  const fetchFromFirebase = () => {
-    setLoading(true);
-    setCloudStatus('syncing');
-    setTimeout(() => {
-      setLoading(false);
+  // --- REAL FIRESTORE SYNC HANDLER (On mount & manual refresh) ---
+  const syncFromFirestore = useCallback(
+    async (isManual = false) => {
+      if (!db) {
+        setLoading(false);
+        setCloudStatus('error');
+        const msg = firebaseInitError || 'Firestore database instance was not initialized.';
+        setCloudDetail(msg);
+        if (isManual) setStatusBanner(`Cloud Sync Error: ${msg}`);
+        return;
+      }
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setLoading(false);
+        setCloudStatus('offline');
+        setCloudDetail('Browser reports offline mode. Showing local/seed data.');
+        if (isManual) setStatusBanner('Offline: Unable to reach Firestore.');
+        return;
+      }
+
+      setLoading(true);
+      setCloudStatus('syncing');
+      setCloudDetail('Reading golf_roster, golf_courses, golf_tournaments, and golf_rounds...');
+
+      try {
+        const [rosterSnap, coursesSnap, tournamentsSnap, roundsSnap] = await withTimeout(
+          Promise.all([
+            getDocs(collection(db, GOLF_COLLECTIONS.roster)),
+            getDocs(collection(db, GOLF_COLLECTIONS.courses)),
+            getDocs(collection(db, GOLF_COLLECTIONS.tournaments)),
+            getDocs(collection(db, GOLF_COLLECTIONS.rounds))
+          ]),
+          8000
+        );
+
+        const cloudRoster = rosterSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const cloudCourses = coursesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const cloudTournaments = tournamentsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const cloudRounds = roundsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+        // Use Firestore records when present; keep seed data when a collection is currently empty
+        if (cloudRoster.length > 0) setRoster(cloudRoster);
+        if (cloudCourses.length > 0) setCourses(cloudCourses);
+        if (cloudTournaments.length > 0) setTournaments(cloudTournaments);
+        if (cloudRounds.length > 0) setRounds(cloudRounds);
+
+        const totalCloudDocs =
+          cloudRoster.length + cloudCourses.length + cloudTournaments.length + cloudRounds.length;
+
+        setCloudStatus('synced');
+        setCloudDetail(
+          totalCloudDocs > 0
+            ? `Confirmed Firestore read (${totalCloudDocs} total docs across 4 collections).`
+            : 'Confirmed Firestore connection (collections empty; using local seed data until written).'
+        );
+
+        if (isManual) {
+          setStatusBanner(
+            `Confirmed Firestore sync (${cloudRoster.length} roster, ${cloudRounds.length} rounds in cloud).`
+          );
+        }
+      } catch (err) {
+        const detail = formatCloudError(err);
+        const isOfflineErr =
+          (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+          /offline|network|failed to fetch|unavailable/i.test(detail);
+
+        setCloudStatus(isOfflineErr ? 'offline' : 'error');
+        setCloudDetail(detail);
+        if (isManual) {
+          setStatusBanner(`Cloud sync failed: ${detail}`);
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    syncFromFirestore(false);
+  }, [syncFromFirestore]);
+
+  // Helper to persist a document to Firestore safely without blocking local UI
+  const persistDocToFirestore = async (collectionName, docId, payload, entityLabel) => {
+    if (!db) {
+      setCloudStatus('error');
+      setCloudDetail(`Saved locally only; Firestore unavailable (${firebaseInitError || 'no db'}).`);
+      setStatusBanner(`${entityLabel} saved locally (Firestore not initialized).`);
+      return;
+    }
+
+    try {
+      await withTimeout(setDoc(doc(db, collectionName, docId), payload), 7000);
       setCloudStatus('synced');
-      setStatusBanner(
-        `Synced ${gender === 'M' ? "Men's" : "Women's"} Golf records with cloud datastore.`
-      );
-    }, 450);
+      setCloudDetail(`Confirmed write to ${collectionName}/${docId} in project golf-records.`);
+      setStatusBanner(`${entityLabel} saved to local state and Firestore (${collectionName}).`);
+    } catch (err) {
+      const detail = formatCloudError(err);
+      setCloudStatus('error');
+      setCloudDetail(`Write to ${collectionName}/${docId} failed: ${detail}`);
+      setStatusBanner(`${entityLabel} saved locally, but Firestore write failed: ${detail}`);
+    }
   };
 
   // --- STRICT GENDER-PARTITIONED DERIVATIONS ---
@@ -288,24 +446,23 @@ export default function App() {
   }, [rounds, gender, selectedSeason, termFilter]);
 
   const allGenderRounds = useMemo(() => {
-    return rounds.filter((r) => r.gender === gender && r.status === 'OK' && typeof r.strokes === 'number');
+    return rounds.filter(
+      (r) => r.gender === gender && r.status === 'OK' && typeof r.strokes === 'number'
+    );
   }, [rounds, gender]);
 
-  // --- GLOBAL QUICK SEARCH RESULTS (Active Gender Only) ---
   const globalSearchResults = useMemo(() => {
     const q = globalSearch.trim().toLowerCase();
     if (!q) return [];
     return genderRoster
       .filter(
-        (a) =>
-          a.name.toLowerCase().includes(q) ||
-          (a.hometown && a.hometown.toLowerCase().includes(q)) ||
-          (a.aliases && a.aliases.some((al) => al.toLowerCase().includes(q)))
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          (p.aliases || []).some((al) => al.toLowerCase().includes(q))
       )
       .slice(0, 8);
-  }, [globalSearch, genderRoster]);
+  }, [genderRoster, globalSearch]);
 
-  // --- LIVE GOLF SNAPSHOT STATS ---
   const golfStats = useMemo(() => {
     const validCount = seasonRounds.length;
     const scoringAvg =
@@ -318,7 +475,6 @@ export default function App() {
         ? seasonRounds.reduce((best, r) => (r.strokes < best.strokes ? r : best), seasonRounds[0])
         : null;
 
-    // Group counted team rounds by tournamentId + roundNum
     const teamRoundTotals = {};
     seasonRounds.forEach((r) => {
       if (r.role === 'team' && r.counted) {
@@ -328,20 +484,19 @@ export default function App() {
     });
     const teamScores = Object.values(teamRoundTotals);
     const lowTeamRound = teamScores.length > 0 ? Math.min(...teamScores) : null;
-
     const parOrBetterCount = seasonRounds.filter((r) => r.strokes <= r.par).length;
 
     return {
+      roundsCount: validCount,
       scoringAvg,
       lowRound,
       lowTeamRound,
-      parOrBetterCount,
-      roundsCount: validCount
+      parOrBetterCount
     };
   }, [seasonRounds]);
 
-  // --- CRUD HANDLERS ---
-  const handleAddPlayer = (playerObj) => {
+  // --- CRUD HANDLERS (Local state + Firestore persistence) ---
+  const handleAddPlayer = async (playerObj) => {
     const first = playerObj.firstName.trim();
     const last = playerObj.lastName.trim();
     if (!first || !last) return;
@@ -361,16 +516,37 @@ export default function App() {
       active: true
     };
     setRoster((prev) => [...prev, newEntry]);
-    setStatusBanner(`Added ${newEntry.name} to ${gender === 'M' ? "Men's" : "Women's"} Golf roster.`);
+    await persistDocToFirestore(
+      GOLF_COLLECTIONS.roster,
+      newEntry.id,
+      newEntry,
+      `Added ${newEntry.name}`
+    );
   };
 
-  const handleDeletePlayer = (id) => {
+  const handleDeletePlayer = async (id) => {
     setRoster((prev) => prev.filter((p) => p.id !== id));
     setConfirmDeleteId(null);
-    setStatusBanner('Student-athlete removed from roster.');
+
+    if (!db) {
+      setStatusBanner('Student-athlete removed locally (Firestore not initialized).');
+      return;
+    }
+
+    try {
+      await withTimeout(deleteDoc(doc(db, GOLF_COLLECTIONS.roster, id)), 7000);
+      setCloudStatus('synced');
+      setCloudDetail(`Deleted ${id} from ${GOLF_COLLECTIONS.roster}.`);
+      setStatusBanner('Student-athlete removed from roster and Firestore.');
+    } catch (err) {
+      const detail = formatCloudError(err);
+      setCloudStatus('error');
+      setCloudDetail(`Delete failed for ${id}: ${detail}`);
+      setStatusBanner(`Removed locally, but Firestore delete failed: ${detail}`);
+    }
   };
 
-  const handleAddCourse = (courseObj) => {
+  const handleAddCourse = async (courseObj) => {
     if (!courseObj.name.trim()) return;
     const newEntry = {
       id: `crs-${Date.now()}`,
@@ -382,10 +558,15 @@ export default function App() {
       womenYardage: Number(courseObj.womenYardage) || 0
     };
     setCourses((prev) => [...prev, newEntry]);
-    setStatusBanner(`Saved course profile: ${newEntry.name}.`);
+    await persistDocToFirestore(
+      GOLF_COLLECTIONS.courses,
+      newEntry.id,
+      newEntry,
+      `Saved course ${newEntry.name}`
+    );
   };
 
-  const handleAddTournament = (trnObj) => {
+  const handleAddTournament = async (trnObj) => {
     if (!trnObj.name.trim()) return;
     const newTrn = {
       id: `trn-${gender.toLowerCase()}-${Date.now()}`,
@@ -401,10 +582,15 @@ export default function App() {
       totalTeams: Number(trnObj.totalTeams) || 0
     };
     setTournaments((prev) => [...prev, newTrn]);
-    setStatusBanner(`Added ${newTrn.name} to ${gender === 'M' ? "Men's" : "Women's"} schedule.`);
+    await persistDocToFirestore(
+      GOLF_COLLECTIONS.tournaments,
+      newTrn.id,
+      newTrn,
+      `Added ${newTrn.name}`
+    );
   };
 
-  const handleAddSingleRound = (roundObj) => {
+  const handleAddSingleRound = async (roundObj) => {
     const trn = tournaments.find((t) => t.id === roundObj.tournamentId);
     const crs = courses.find((c) => c.id === trn?.courseId);
     const defaultPar = crs ? (gender === 'M' ? crs.menPar : crs.womenPar) : 72;
@@ -424,8 +610,31 @@ export default function App() {
       status: 'OK'
     };
     setRounds((prev) => [...prev, entry]);
-    setStatusBanner(`Logged Round ${entry.roundNum} (${entry.strokes}) into master_rounds.`);
+    await persistDocToFirestore(
+      GOLF_COLLECTIONS.rounds,
+      entry.id,
+      entry,
+      `Logged Round ${entry.roundNum} (${entry.strokes})`
+    );
   };
+
+  const cloudBadgeLabel =
+    cloudStatus === 'synced'
+      ? `Cloud Synced (${genderRoster.length} / ${allGenderRounds.length})`
+      : cloudStatus === 'syncing'
+      ? 'Syncing Firestore...'
+      : cloudStatus === 'offline'
+      ? 'Offline Mode'
+      : 'Cloud Error';
+
+  const cloudBadgeSubtext =
+    cloudStatus === 'synced'
+      ? 'golf-records verified'
+      : cloudStatus === 'syncing'
+      ? 'Testing connection'
+      : cloudStatus === 'offline'
+      ? 'Local fallback active'
+      : 'Check rules / network';
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col font-sans">
@@ -534,38 +743,35 @@ export default function App() {
               )}
             </div>
 
-            {/* Cloud Sync Status Button */}
+            {/* Cloud Sync Status Button (Only 'synced' after confirmed Firestore read/write) */}
             <button
               type="button"
-              onClick={fetchFromFirebase}
+              onClick={() => syncFromFirestore(true)}
               disabled={loading}
-              title="Sync Men's and Women's Golf records"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
+              title={cloudDetail}
+              className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left border cursor-pointer transition ${
                 cloudStatus === 'synced'
                   ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
                   : cloudStatus === 'syncing'
-                  ? 'bg-emerald-900 text-emerald-200 border-emerald-800'
+                  ? 'bg-amber-500/15 text-amber-200 border-amber-500/30'
+                  : cloudStatus === 'offline'
+                  ? 'bg-slate-700/60 text-slate-200 border-slate-500/40 hover:bg-slate-700'
                   : 'bg-rose-500/15 text-rose-300 border-rose-500/30 hover:bg-rose-500/25'
               }`}
             >
               {cloudStatus === 'synced' ? (
-                <>
-                  <Cloud className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>
-                    Cloud Synced ({genderRoster.length} / {allGenderRounds.length})
-                  </span>
-                </>
+                <Cloud className="w-4 h-4 text-emerald-400 shrink-0" />
               ) : cloudStatus === 'syncing' ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
-                  <span>Syncing...</span>
-                </>
+                <RefreshCw className="w-4 h-4 animate-spin text-amber-400 shrink-0" />
               ) : (
-                <>
-                  <CloudOff className="w-3.5 h-3.5 text-rose-400" />
-                  <span>Cloud Error</span>
-                </>
+                <CloudOff className="w-4 h-4 text-rose-400 shrink-0" />
               )}
+              <span className="leading-tight">
+                <span className="block text-xs font-bold">{cloudBadgeLabel}</span>
+                <span className="block text-[10px] opacity-80 max-w-[170px] truncate">
+                  {cloudBadgeSubtext}
+                </span>
+              </span>
             </button>
 
             {/* Return to Landing Button */}
