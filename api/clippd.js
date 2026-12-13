@@ -254,48 +254,63 @@ export default async function handler(req, res) {
 
     candidateObjects.forEach(inspectNode);
 
-    // 3. Fetch individual player scorecard pages (/tournaments/{id}/scoring/player/{playerId})
-    // to extract 18-hole pars, yardages, and hole-by-hole strokes when main leaderboard has holes:[]
+    // 3. Search ALL of combinedRsc + /scoring/stats by Gettysburg playerIds ("5378", etc.)
+    // in case Clippd stores hole-by-hole objects in a separate RSC chunk keyed by playerId without repeating "Gettysburg"
     const uniquePlayerIds = Array.from(
       new Set(entries.map((e) => e.clippdPlayerId).filter(Boolean))
     );
 
-    if (uniquePlayerIds.length > 0 && entries.some((e) => !e.holes || e.holes.length !== 18)) {
-      const playerCardPages = await Promise.all(
-        uniquePlayerIds.map(async (pid) => {
-          try {
-            const pUrl = `https://scoreboard.clippd.com/tournaments/${cleanId}/scoring/player/${pid}`;
-            const resp = await fetch(pUrl, { headers });
-            if (!resp.ok) return { pid, rsc: '' };
-            const html = await resp.text();
-            return { pid, rsc: extractRscChunks(html) };
-          } catch {
-            return { pid, rsc: '' };
-          }
-        })
+    let extraRsc = '';
+    try {
+      const statsResp = await fetch(
+        `https://scoreboard.clippd.com/tournaments/${cleanId}/scoring/stats`,
+        { headers }
       );
+      if (statsResp.ok) {
+        extraRsc = extractRscChunks(await statsResp.text());
+      }
+    } catch {
+      // ignore stats fetch error
+    }
 
-      for (const { pid, rsc } of playerCardPages) {
-        if (!rsc) continue;
-        // Extract round/hole arrays inside this player's RSC payload
-        const holeArrays = [];
-        const holeRegex = /"holes"\s*:\s*(\[(?:\{[^\[\]]*\}|[\d,\s])+\])/g;
-        let hm;
-        while ((hm = holeRegex.exec(rsc)) !== null) {
-          try {
-            const parsedArr = JSON.parse(hm[1]);
-            if (Array.isArray(parsedArr) && parsedArr.length === 18) {
-              holeArrays.push(parsedArr);
+    const fullSearchSpace = `${combinedRsc}\n${extraRsc}`;
+    let playerIdSnippet = '';
+
+    if (uniquePlayerIds.length > 0 && entries.some((e) => !e.holes || e.holes.length !== 18)) {
+      for (const pid of uniquePlayerIds) {
+        const pidRegex = new RegExp(`"playerId"\\s*:\\s*"${pid}"`, 'g');
+        const pidObjects = extractJsonAroundKeyword(fullSearchSpace, pidRegex);
+
+        // Capture a diagnostic snippet of any occurrence of playerId "5378" that isn't the main leaderboard row
+        if (pid === uniquePlayerIds[0] && !playerIdSnippet) {
+          let m;
+          const scanRe = new RegExp(`"playerId"\\s*:\\s*"${pid}"`, 'g');
+          while ((m = scanRe.exec(fullSearchSpace)) !== null) {
+            const slice = fullSearchSpace.slice(Math.max(0, m.index - 80), m.index + 260);
+            if (!slice.includes('"schoolName"')) {
+              playerIdSnippet = slice;
+              break;
             }
-          } catch {
-            // skip malformed slice
           }
         }
 
-        if (holeArrays.length > 0) {
-          // Capture course 18-hole par & yardage template from the first populated 18-hole array
-          if (holeTemplate.length === 0 && typeof holeArrays[0][0] === 'object') {
-            holeTemplate = holeArrays[0].map((h, i) => ({
+        const roundCards = [];
+        const collectCards = (obj) => {
+          if (!obj || typeof obj !== 'object') return;
+          if (Array.isArray(obj)) {
+            obj.forEach(collectCards);
+            return;
+          }
+          if (Array.isArray(obj.holes) && obj.holes.length === 18) {
+            roundCards.push(obj.holes);
+          }
+          Object.values(obj).forEach(collectCards);
+        };
+        pidObjects.forEach(collectCards);
+
+        if (roundCards.length > 0) {
+          if (holeTemplate.length === 0 && typeof roundCards[0][0] === 'object') {
+            holeTemplate = roundCards[0].map((h, i) => ({
               hole: i + 1,
               par: Number(h.par) || 4,
               yards: Number(h.yards || h.yardage || h.distance) || 0
@@ -307,7 +322,7 @@ export default async function handler(req, res) {
             .sort((a, b) => a.roundNum - b.roundNum);
 
           playerEntries.forEach((entry, idx) => {
-            const rawHoles = holeArrays[idx];
+            const rawHoles = roundCards[idx];
             if (!rawHoles) return;
             const builtHoles = rawHoles.map((h, hIdx) => {
               if (typeof h === 'number') {
@@ -338,48 +353,13 @@ export default async function handler(req, res) {
       }
     }
 
-    // 4. Diagnostic: If holes are still empty, inspect Clippd's embedded JS chunks/RSC for API or scorecard endpoints
+    // 4. Diagnostic: Check total non-empty "holes" arrays anywhere in fullSearchSpace
     let scorecardEndpointHint = '';
     if (entries.length > 0 && entries.every((e) => !e.holes || e.holes.length !== 18)) {
-      const apiHints = new Set();
-      const urlMatches = `${playerHtml}\n${rscPlayerText}`.match(
-        /https?:\/\/[a-zA-Z0-9.-]*clippd[a-zA-Z0-9./_-]*/g
-      );
-      (urlMatches || []).forEach((u) => {
-        if (!u.includes('.webp') && !u.includes('.png') && !u.includes('.svg')) {
-          apiHints.add(u);
-        }
-      });
-      // Also fetch Next.js static JS chunks from playerHtml in parallel to uncover the client XHR scorecard endpoint or Server Action hash
-      const scriptSrcs = Array.from(
-        new Set(playerHtml.match(/\/_next\/static\/chunks\/[^"'\\]+\.js/g) || [])
-      );
-      const serverActionIds = new Set();
-      await Promise.all(
-        scriptSrcs.slice(0, 15).map(async (src) => {
-          try {
-            const jsResp = await fetch(`https://scoreboard.clippd.com${src}`, { headers });
-            if (jsResp.ok) {
-              const jsCode = await jsResp.text();
-              const foundEndpoints = jsCode.match(
-                /(?:https?:\/\/[a-zA-Z0-9.-]*(?:clippd|amazonaws)[a-zA-Z0-9./_-]+|["'`]\/(?:api|v1|v2|graphql|tournaments|scorecard)[a-zA-Z0-9./_-]{2,80}["'`]|getPlayerScorecard|getTeamScorecard|fetchScorecard|scorecard[a-zA-Z0-9_/-]{0,40})/gi
-              );
-              (foundEndpoints || []).forEach((ep) => apiHints.add(ep.replace(/["'`]/g, '')));
-              const actionMatches = jsCode.match(/["']([a-f0-9]{40,42})["']/g);
-              (actionMatches || []).forEach((am) => serverActionIds.add(am.replace(/["']/g, '')));
-            }
-          } catch {
-            // skip script fetch error
-          }
-        })
-      );
-      scorecardEndpointHint = `TeamSample: ${teamNodeSample || 'none'} | Actions: ${
-        Array.from(serverActionIds).slice(0, 6).join(',') || 'none'
-      } | Hints: ${
-        Array.from(apiHints)
-          .filter((h) => !h.includes('cloudinary'))
-          .slice(0, 10)
-          .join(' | ') || 'none'
+      const nonEmptyHolesCount = (fullSearchSpace.match(/"holes"\s*:\s*\[[^\]]+/g) || []).length;
+      const holeObjSample = (fullSearchSpace.match(/"holes"\s*:\s*\[[^\]]{10,320}/) || ['none'])[0];
+      scorecardEndpointHint = `NonEmptyHolesInRSC: ${nonEmptyHolesCount} | HoleSample: ${holeObjSample} | PidSample: ${
+        playerIdSnippet || 'none'
       }`;
     }
 
