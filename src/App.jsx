@@ -490,6 +490,23 @@ const formatToPar = (diff) => {
   return diff > 0 ? `+${diff}` : `${diff}`;
 };
 
+const formatOrdinalPlace = (rawPlace) => {
+  const s = String(rawPlace || '').trim();
+  if (!s) return '';
+  const match = s.match(/^(T-?)?(\d+)(st|nd|rd|th)?$/i);
+  if (!match) return s;
+  const prefix = match[1] ? 'T-' : '';
+  const num = Number(match[2]);
+  const mod100 = num % 100;
+  let suffix = 'th';
+  if (mod100 < 11 || mod100 > 13) {
+    if (num % 10 === 1) suffix = 'st';
+    else if (num % 10 === 2) suffix = 'nd';
+    else if (num % 10 === 3) suffix = 'rd';
+  }
+  return `${prefix}${num}${suffix}`;
+};
+
 const formatDateMDYYYY = (isoStr) => {
   if (!isoStr) return '';
   const [y, m, d] = isoStr.split('-');
@@ -5653,6 +5670,8 @@ function EventScorecardsSection({
   const [expandedCardKey, setExpandedCardKey] = useState('');
   const [squadFilter, setSquadFilter] = useState('ALL'); // 'ALL' | 'A' | 'B' | 'IND'
   const [sortBy, setSortBy] = useState('total'); // 'total' | 'r1' | 'r2' | 'squad' | 'name'
+  const [eventScopeFilter, setEventScopeFilter] = useState('ALL'); // 'ALL' | 'FALL' | 'SPRING' | tournamentId
+  const [collapsedTournaments, setCollapsedTournaments] = useState({});
 
   const playerMap = useMemo(
     () => Object.fromEntries(genderRoster.map((p) => [p.id, p])),
@@ -5662,6 +5681,31 @@ function EventScorecardsSection({
     () => Object.fromEntries(courses.map((c) => [c.id, c])),
     [courses]
   );
+
+  // Filter tournaments by All Season, Fall Only, Spring Only, or a Single Tournament
+  const visibleTournaments = useMemo(() => {
+    if (eventScopeFilter === 'ALL') return seasonComps;
+    if (eventScopeFilter === 'FALL' || eventScopeFilter === 'SPRING') {
+      return seasonComps.filter((t) => (t.term || 'FALL') === eventScopeFilter);
+    }
+    return seasonComps.filter((t) => t.id === eventScopeFilter);
+  }, [seasonComps, eventScopeFilter]);
+
+  const areAllCollapsed =
+    visibleTournaments.length > 0 &&
+    visibleTournaments.every((t) => Boolean(collapsedTournaments[t.id]));
+
+  const toggleAllTournaments = () => {
+    if (areAllCollapsed) {
+      setCollapsedTournaments({});
+    } else {
+      const next = {};
+      visibleTournaments.forEach((t) => {
+        next[t.id] = true;
+      });
+      setCollapsedTournaments(next);
+    }
+  };
 
   // Traditional golf scorecard symbol badge for hole-by-hole notation
   const renderHoleScoreNotation = (score, par) => {
@@ -5725,65 +5769,107 @@ function EventScorecardsSection({
 
   return (
     <div className="space-y-6">
-      {/* Header + Global Filter & Sort Controls */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-base font-extrabold text-slate-900">
-            {gender === 'M' ? "Men's Golf" : "Women's Golf"} Tournament Scorecards &amp; Team Results
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Filter by squad, compare round-by-round team &amp; individual totals, and expand 18-hole cards with eagle/birdie notations.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Squad Filter Pills */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
-            {[
-              { id: 'ALL', label: 'All Entries' },
-              { id: 'A', label: 'Team A' },
-              { id: 'B', label: 'Team B' },
-              { id: 'IND', label: 'Ind.' }
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setSquadFilter(tab.id)}
-                className={`px-2.5 py-1 rounded-md text-xs font-extrabold transition cursor-pointer ${
-                  squadFilter === tab.id
-                    ? 'bg-emerald-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+      {/* Header + Event Scope, Squad Filter, Sort & Collapse All Controls */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900">
+              {gender === 'M' ? "Men's Golf" : "Women's Golf"} Tournament Scorecards &amp; Team Results
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Filter by event or segment, inspect team &amp; individual round totals, and expand full hole-by-hole scorecards.
+            </p>
           </div>
 
-          {/* Sort Selector */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-bold uppercase text-slate-500">Sort:</span>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 cursor-pointer"
+          {visibleTournaments.length > 0 && (
+            <button
+              type="button"
+              onClick={toggleAllTournaments}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 transition cursor-pointer"
             >
-              <option value="total">Total Score / Finish</option>
-              <option value="r1">Round 1 Low</option>
-              <option value="r2">Round 2 Low</option>
-              <option value="squad">Squad (A / B / Ind)</option>
-              <option value="name">Golfer Last Name</option>
+              {areAllCollapsed ? 'Expand All Tournaments' : 'Collapse All Tournaments'}
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+          {/* Tournament / Term Scope Selector */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold uppercase text-slate-500">Event View:</span>
+            <select
+              value={eventScopeFilter}
+              onChange={(e) => setEventScopeFilter(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-extrabold text-emerald-950 cursor-pointer max-w-xs"
+            >
+              <option value="ALL">All Season Tournaments ({seasonComps.length})</option>
+              <option value="FALL">
+                Fall Segment Only ({seasonComps.filter((t) => (t.term || 'FALL') === 'FALL').length})
+              </option>
+              <option value="SPRING">
+                Spring Segment Only ({seasonComps.filter((t) => t.term === 'SPRING').length})
+              </option>
+              {seasonComps.length > 0 && (
+                <optgroup label="Single Tournament">
+                  {seasonComps.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({formatTournamentDateRange(t.startDate, t.endDate)})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Squad Filter Pills */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+              {[
+                { id: 'ALL', label: 'All Entries' },
+                { id: 'A', label: 'Team A' },
+                { id: 'B', label: 'Team B' },
+                { id: 'IND', label: 'Ind.' }
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSquadFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-extrabold transition cursor-pointer ${
+                    squadFilter === tab.id
+                      ? 'bg-emerald-900 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Sort Selector */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold uppercase text-slate-500">Sort:</span>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 cursor-pointer"
+              >
+                <option value="total">Total Score / Finish</option>
+                <option value="r1">Round 1 Low</option>
+                <option value="r2">Round 2 Low</option>
+                <option value="squad">Squad (A / B / Ind)</option>
+                <option value="name">Golfer Last Name</option>
+              </select>
+            </div>
           </div>
         </div>
       </div>
 
-      {seasonComps.length === 0 ? (
+      {visibleTournaments.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 text-center text-xs text-slate-500">
-          No tournaments with rounds logged for this season/term filter yet.
+          No tournaments match the selected season/segment filter yet.
         </div>
       ) : (
-        seasonComps.map((t) => {
+        visibleTournaments.map((t) => {
+          const isTournamentCollapsed = Boolean(collapsedTournaments[t.id]);
           const tRounds = seasonRounds.filter((r) => r.tournamentId === t.id);
           const crs = courseMap[t.courseId];
 
@@ -5954,19 +6040,30 @@ function EventScorecardsSection({
           const hasSquadBInTournament = Object.values(byEntry).some((e) => e.squad === 'B');
           const hasIndInTournament = Object.values(byEntry).some((e) => e.squad === 'IND');
           const totalColSpan = 6 + roundColumns.length;
+          const formattedAPlace = formatOrdinalPlace(t.teamPlace);
+          const formattedBPlace = formatOrdinalPlace(t.bTeamPlace);
 
           return (
             <div
               key={t.id}
               className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
             >
-              {/* Upgraded Tournament Header */}
+              {/* Upgraded Collapsible Tournament Header */}
               <div
                 style={{ backgroundColor: '#0B2E1E' }}
-                className="text-white px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b-2 border-amber-500"
+                onClick={() =>
+                  setCollapsedTournaments((prev) => ({
+                    ...prev,
+                    [t.id]: !prev[t.id]
+                  }))
+                }
+                className="text-white px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b-2 border-amber-500 cursor-pointer select-none hover:brightness-105 transition"
               >
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-white/10 text-amber-300 text-xs font-black">
+                      {isTournamentCollapsed ? '+' : '−'}
+                    </span>
                     <h3 className="text-base font-extrabold tracking-tight">{t.name}</h3>
                     {t.isConference && (
                       <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/40">
@@ -5979,7 +6076,7 @@ function EventScorecardsSection({
                       </span>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-emerald-200">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-emerald-200 pl-7">
                     <span className="inline-flex items-center gap-1">
                       {renderLucideIcon(Calendar, 'w-3.5 h-3.5 text-amber-400')}
                       {formatTournamentDateRange(t.startDate, t.endDate)}
@@ -5998,24 +6095,27 @@ function EventScorecardsSection({
                 </div>
 
                 {/* Clean Team Standings & Field Badges */}
-                <div className="flex flex-wrap items-center gap-2">
+                <div
+                  className="flex flex-wrap items-center gap-2"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <div className="bg-amber-400 text-emerald-950 px-3 py-1.5 rounded-lg shadow-xs">
                     <div className="text-[9px] font-black uppercase tracking-wider opacity-80">
                       Gettysburg [A] Standing
                     </div>
                     <div className="text-xs font-black">
-                      {t.teamPlace ? `${t.teamPlace} Place` : 'Finish N/A'}
+                      {formattedAPlace ? `${formattedAPlace} Place` : 'Finish N/A'}
                       {t.totalTeams ? ` of ${t.totalTeams} Teams` : ''}
                     </div>
                   </div>
 
-                  {t.bTeamPlace && (
+                  {formattedBPlace && (
                     <div className="bg-emerald-900 text-white border border-emerald-600 px-3 py-1.5 rounded-lg">
                       <div className="text-[9px] font-black uppercase tracking-wider text-emerald-300">
                         Gettysburg [B] Standing
                       </div>
                       <div className="text-xs font-black">
-                        {t.bTeamPlace} Place
+                        {formattedBPlace} Place
                         {t.totalTeams ? ` of ${t.totalTeams}` : ''}
                       </div>
                     </div>
@@ -6032,428 +6132,496 @@ function EventScorecardsSection({
                       <span>Delete Results</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedTournaments((prev) => ({
+                        ...prev,
+                        [t.id]: !prev[t.id]
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] font-extrabold bg-white/10 hover:bg-white/20 text-white px-2.5 py-2 rounded-lg cursor-pointer transition"
+                  >
+                    {isTournamentCollapsed ? 'Expand' : 'Collapse'}
+                  </button>
                 </div>
               </div>
 
-              {/* Team Round-by-Round Summary Cards */}
-              {visibleSquadSummaries.length > 0 && (
-                <div className="bg-slate-50 border-b border-slate-200 px-5 py-3.5 grid grid-cols-1 lg:grid-cols-2 gap-3">
-                  {visibleSquadSummaries.map((sq) => (
-                    <div
-                      key={sq.squad}
-                      className="bg-white rounded-lg border border-slate-200 p-3 shadow-2xs flex flex-col justify-between gap-2"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`text-[11px] font-black uppercase px-2 py-0.5 rounded ${
-                              sq.squad === 'A'
+              {!isTournamentCollapsed && (
+                <>
+                  {/* Team Round-by-Round Summary Cards (Enlarged Team Scores & Red Under-Par) */}
+                  {visibleSquadSummaries.length > 0 && (
+                    <div className="bg-slate-50 border-b border-slate-200 px-5 py-4 grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                      {visibleSquadSummaries.map((sq) => {
+                        const formattedSqPlace = formatOrdinalPlace(sq.place);
+                        return (
+                          <div
+                            key={sq.squad}
+                            className="bg-white rounded-lg border border-slate-200 p-3.5 shadow-2xs flex flex-col justify-between gap-2.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`text-[11px] font-black uppercase px-2 py-0.5 rounded ${
+                                    sq.squad === 'A'
+                                      ? 'bg-emerald-900 text-white'
+                                      : 'bg-amber-300 text-emerald-950'
+                                  }`}
+                                >
+                                  Gettysburg [{sq.squad}]
+                                </span>
+                                <span className="text-xs font-bold text-slate-600">
+                                  Team Summary
+                                  {formattedSqPlace ? ` • ${formattedSqPlace} Place` : ''}
+                                </span>
+                              </div>
+                              <div className="text-sm font-black text-slate-900 bg-slate-100 border border-slate-200 px-3 py-1 rounded-md">
+                                Total: <span className="text-base">{sq.totalStrokes}</span>{' '}
+                                <span
+                                  className={`font-black ${
+                                    sq.toPar < 0 ? 'text-red-600' : 'text-slate-700'
+                                  }`}
+                                >
+                                  ({formatToPar(sq.toPar)})
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                              {sq.perRound.map((rd) => (
+                                <div
+                                  key={rd.roundNum}
+                                  className="flex-1 min-w-[140px] bg-slate-50 border border-slate-200/90 rounded-md px-3 py-2"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] font-extrabold uppercase text-slate-500">
+                                      Rd {rd.roundNum} ({rd.countedNum}/{rd.totalPlayers})
+                                    </span>
+                                    <span className="text-sm font-black text-slate-900">
+                                      {rd.strokes}{' '}
+                                      <span
+                                        className={`text-xs font-black ${
+                                          rd.toPar < 0 ? 'text-red-600' : 'text-slate-600'
+                                        }`}
+                                      >
+                                        ({formatToPar(rd.toPar)})
+                                      </span>
+                                    </span>
+                                  </div>
+                                  {rd.lowPlayer && (
+                                    <div className="text-[10px] text-slate-500 truncate mt-1">
+                                      Low:{' '}
+                                      <strong className="text-slate-700">
+                                        {rd.lowPlayer.playerName}
+                                      </strong>{' '}
+                                      ({rd.lowPlayer.strokes})
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Quick Local Squad Filter Strip when multiple squads exist */}
+                  {(hasSquadBInTournament || hasIndInTournament) && (
+                    <div className="px-5 py-2 bg-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="text-slate-500 font-semibold">
+                        Showing <strong>{rows.length}</strong> of {allRows.length} entries
+                        {squadFilter !== 'ALL' ? ` (Filtered: Squad ${squadFilter})` : ''}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {[
+                          'ALL',
+                          'A',
+                          ...(hasSquadBInTournament ? ['B'] : []),
+                          ...(hasIndInTournament ? ['IND'] : [])
+                        ].map((code) => (
+                          <button
+                            key={code}
+                            type="button"
+                            onClick={() => setSquadFilter(code)}
+                            className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
+                              squadFilter === code
                                 ? 'bg-emerald-900 text-white'
-                                : 'bg-amber-300 text-emerald-950'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                             }`}
                           >
-                            Gettysburg [{sq.squad}]
-                          </span>
-                          <span className="text-xs font-bold text-slate-600">
-                            Team Round Summary
-                            {sq.place ? ` • Finished ${sq.place}` : ''}
-                          </span>
-                        </div>
-                        <div className="text-xs font-black text-emerald-950 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded">
-                          Total: {sq.totalStrokes} ({formatToPar(sq.toPar)})
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        {sq.perRound.map((rd) => (
-                          <div
-                            key={rd.roundNum}
-                            className="flex-1 min-w-[125px] bg-slate-50 border border-slate-200/90 rounded-md px-2.5 py-1.5"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="text-[10px] font-extrabold uppercase text-slate-500">
-                                Round {rd.roundNum} ({rd.countedNum}/{rd.totalPlayers})
-                              </span>
-                              <span className="text-xs font-black text-slate-900">
-                                {rd.strokes}{' '}
-                                <span className="font-bold text-emerald-800">
-                                  ({formatToPar(rd.toPar)})
-                                </span>
-                              </span>
-                            </div>
-                            {rd.lowPlayer && (
-                              <div className="text-[10px] text-slate-500 truncate mt-0.5">
-                                Low: <strong className="text-slate-700">{rd.lowPlayer.playerName}</strong> ({rd.lowPlayer.strokes})
-                              </div>
-                            )}
-                          </div>
+                            {code === 'ALL' ? 'All' : code === 'IND' ? 'Ind.' : `Team ${code}`}
+                          </button>
                         ))}
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
+                  )}
 
-              {/* Quick Local Squad Filter Strip when multiple squads exist */}
-              {(hasSquadBInTournament || hasIndInTournament) && (
-                <div className="px-5 py-2 bg-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <span className="text-slate-500 font-semibold">
-                    Showing <strong>{rows.length}</strong> of {allRows.length} entries
-                    {squadFilter !== 'ALL' ? ` (Filtered: Squad ${squadFilter})` : ''}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    {['ALL', 'A', ...(hasSquadBInTournament ? ['B'] : []), ...(hasIndInTournament ? ['IND'] : [])].map(
-                      (code) => (
-                        <button
-                          key={code}
-                          type="button"
-                          onClick={() => setSquadFilter(code)}
-                          className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
-                            squadFilter === code
-                              ? 'bg-emerald-900 text-white'
-                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                          }`}
-                        >
-                          {code === 'ALL' ? 'All' : code === 'IND' ? 'Ind.' : `Team ${code}`}
-                        </button>
-                      )
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Individual Leaderboard Table */}
-              <div className="p-4 overflow-x-auto">
-                {rows.length === 0 ? (
-                  <p className="text-xs text-slate-500">
-                    {allRows.length === 0
-                      ? 'No player rounds logged for this tournament yet.'
-                      : 'No golfers match the active squad filter for this tournament.'}
-                  </p>
-                ) : (
-                  <table className="w-full text-xs text-left">
-                    <thead className="bg-slate-50 text-slate-500 uppercase border-b">
-                      <tr>
-                        <th className="py-2 px-2 text-center">Pos</th>
-                        <th className="py-2 px-3">Golfer</th>
-                        <th className="py-2 px-2 text-center">Squad</th>
-                        {roundColumns.map((rn) => (
-                          <th key={rn} className="py-2 px-3 text-center">
-                            R{rn}
-                          </th>
-                        ))}
-                        <th className="py-2 px-3 text-center">Total</th>
-                        <th className="py-2 px-3 text-center">vs Par</th>
-                        <th className="py-2 px-3 text-right">Scorecard</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {rows.map((row) => {
-                        const isOpen = expandedCardKey === row.key;
-                        return (
-                          <React.Fragment key={row.key}>
-                            <tr className="hover:bg-slate-50">
-                              <td className="py-2.5 px-2 text-center font-extrabold text-slate-600">
-                                {row.finishPos || '—'}
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <div className="font-bold text-slate-900">
-                                  {row.player?.name || 'Unknown'}
-                                </div>
-                                {row.holeSummary && (
-                                  <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 mt-0.5">
-                                    {row.holeSummary.eagles > 0 && (
-                                      <span className="font-bold text-amber-800">
-                                        {row.holeSummary.eagles} Eagle{row.holeSummary.eagles > 1 ? 's' : ''}
-                                      </span>
-                                    )}
-                                    <span className="font-bold text-emerald-800">
-                                      {row.holeSummary.birdies} Birdie{row.holeSummary.birdies !== 1 ? 's' : ''}
-                                    </span>
-                                    <span>{row.holeSummary.pars} Pars</span>
-                                  </div>
-                                )}
-                              </td>
-                              <td className="py-2.5 px-2 text-center">
-                                <span
-                                  className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
-                                    row.squad === 'A'
-                                      ? 'bg-emerald-100 text-emerald-900'
-                                      : row.squad === 'B'
-                                      ? 'bg-amber-100 text-amber-900'
-                                      : 'bg-slate-100 text-slate-600'
-                                  }`}
-                                >
-                                  {row.squad === 'IND' ? 'Ind.' : `Team ${row.squad}`}
-                                </span>
-                              </td>
-                              {roundColumns.map((rn) => {
-                                const rdObj = row.roundsByNum[rn];
-                                const rdDiff =
-                                  rdObj && typeof rdObj.strokes === 'number'
-                                    ? rdObj.strokes - rdObj.par
-                                    : null;
-                                return (
-                                  <td key={rn} className="py-2.5 px-3 text-center">
-                                    {rdObj ? (
-                                      <span className="inline-flex items-center gap-1">
-                                        <strong className="text-slate-900">{rdObj.strokes}</strong>
-                                        <span
-                                          className={`text-[10px] font-bold ${
-                                            rdDiff < 0
-                                              ? 'text-emerald-700'
-                                              : rdDiff > 0
-                                              ? 'text-slate-500'
-                                              : 'text-slate-600'
-                                          }`}
-                                        >
-                                          ({formatToPar(rdDiff)})
-                                        </span>
-                                        {row.squad !== 'IND' && !rdObj.counted && (
-                                          <span
-                                            title="Dropped (5th score)"
-                                            className="text-[9px] text-slate-400 font-semibold"
-                                          >
-                                            *
+                  {/* Individual Leaderboard Table */}
+                  <div className="p-4 overflow-x-auto">
+                    {rows.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        {allRows.length === 0
+                          ? 'No player rounds logged for this tournament yet.'
+                          : 'No golfers match the active squad filter for this tournament.'}
+                      </p>
+                    ) : (
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-slate-50 text-slate-500 uppercase border-b">
+                          <tr>
+                            <th className="py-2 px-2 text-center">Pos</th>
+                            <th className="py-2 px-3">Golfer</th>
+                            <th className="py-2 px-2 text-center">Squad</th>
+                            {roundColumns.map((rn) => (
+                              <th key={rn} className="py-2 px-3 text-center">
+                                R{rn}
+                              </th>
+                            ))}
+                            <th className="py-2 px-3 text-center">Total</th>
+                            <th className="py-2 px-3 text-center">vs Par</th>
+                            <th className="py-2 px-3 text-right">Scorecard</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y">
+                          {rows.map((row) => {
+                            const isOpen = expandedCardKey === row.key;
+                            return (
+                              <React.Fragment key={row.key}>
+                                <tr className="hover:bg-slate-50">
+                                  <td className="py-2.5 px-2 text-center font-extrabold text-slate-600">
+                                    {row.finishPos || '—'}
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <div className="font-bold text-slate-900">
+                                      {row.player?.name || 'Unknown'}
+                                    </div>
+                                    {row.holeSummary && (
+                                      <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 mt-0.5">
+                                        {row.holeSummary.eagles > 0 && (
+                                          <span className="font-bold text-amber-800">
+                                            {row.holeSummary.eagles} Eagle
+                                            {row.holeSummary.eagles > 1 ? 's' : ''}
                                           </span>
                                         )}
-                                      </span>
-                                    ) : (
-                                      '—'
+                                        <span className="font-bold text-red-600">
+                                          {row.holeSummary.birdies} Birdie
+                                          {row.holeSummary.birdies !== 1 ? 's' : ''}
+                                        </span>
+                                        <span>{row.holeSummary.pars} Pars</span>
+                                      </div>
                                     )}
                                   </td>
-                                );
-                              })}
-                              <td className="py-2.5 px-3 text-center font-extrabold text-emerald-900">
-                                {row.total}
-                              </td>
-                              <td className="py-2.5 px-3 text-center font-bold">
-                                <span
-                                  className={`px-2 py-0.5 rounded ${
-                                    row.toPar < 0
-                                      ? 'bg-emerald-100 text-emerald-900'
-                                      : row.toPar === 0
-                                      ? 'bg-slate-100 text-slate-800'
-                                      : 'text-slate-700'
-                                  }`}
-                                >
-                                  {formatToPar(row.toPar)}
-                                </span>
-                              </td>
-                              <td className="py-2.5 px-3 text-right">
-                                {row.holeCards.length > 0 ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => setExpandedCardKey(isOpen ? '' : row.key)}
-                                    className="text-[11px] font-bold text-emerald-900 hover:text-emerald-700 underline cursor-pointer"
-                                  >
-                                    {isOpen ? 'Hide Holes' : '18-Hole Card'}
-                                  </button>
-                                ) : (
-                                  <span className="text-slate-400">—</span>
-                                )}
-                              </td>
-                            </tr>
-
-                            {isOpen && (
-                              <tr className="bg-slate-50">
-                                <td colSpan={totalColSpan} className="p-3.5 space-y-3">
-                                  {/* Scorecard Notation Legend */}
-                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600 px-1">
-                                    <span className="font-bold uppercase tracking-wider text-slate-500">
-                                      18-Hole Scorecard Breakdown
+                                  <td className="py-2.5 px-2 text-center">
+                                    <span
+                                      className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                                        row.squad === 'A'
+                                          ? 'bg-emerald-100 text-emerald-900'
+                                          : row.squad === 'B'
+                                          ? 'bg-amber-100 text-amber-900'
+                                          : 'bg-slate-100 text-slate-600'
+                                      }`}
+                                    >
+                                      {row.squad === 'IND' ? 'Ind.' : `Team ${row.squad}`}
                                     </span>
-                                    <div className="flex flex-wrap items-center gap-3">
-                                      <span className="inline-flex items-center gap-1">
-                                        <span className="w-3.5 h-3.5 rounded-full bg-amber-100 border border-amber-500 ring-1 ring-amber-400 inline-block" />
-                                        Eagle (-2)
-                                      </span>
-                                      <span className="inline-flex items-center gap-1">
-                                        <span className="w-3.5 h-3.5 rounded-full bg-emerald-100 border-2 border-emerald-600 inline-block" />
-                                        Birdie (-1)
-                                      </span>
-                                      <span className="inline-flex items-center gap-1">
-                                        <span className="w-3.5 h-3.5 rounded-xs bg-rose-50 border border-rose-400 inline-block" />
-                                        Bogey (+1)
-                                      </span>
-                                      <span className="inline-flex items-center gap-1">
-                                        <span className="w-3.5 h-3.5 rounded-xs bg-rose-100 border border-rose-600 ring-1 ring-rose-500 inline-block" />
-                                        Double+ (+2)
-                                      </span>
-                                    </div>
-                                  </div>
-
-                                  {row.holeCards.map((rd) => {
-                                    const out = rd.holes
-                                      .slice(0, 9)
-                                      .reduce((s, h) => s + (Number(h.score) || 0), 0);
-                                    const inn = rd.holes
-                                      .slice(9, 18)
-                                      .reduce((s, h) => s + (Number(h.score) || 0), 0);
-                                    const outPar = rd.holes
-                                      .slice(0, 9)
-                                      .reduce((s, h) => s + (Number(h.par) || 0), 0);
-                                    const inPar = rd.holes
-                                      .slice(9, 18)
-                                      .reduce((s, h) => s + (Number(h.par) || 0), 0);
-                                    const hasYards = rd.holes.some((h) => Number(h.yards) > 0);
-                                    const outYards = rd.holes
-                                      .slice(0, 9)
-                                      .reduce((s, h) => s + (Number(h.yards) || 0), 0);
-                                    const inYards = rd.holes
-                                      .slice(9, 18)
-                                      .reduce((s, h) => s + (Number(h.yards) || 0), 0);
-
-                                    const rdEagles = rd.holes.filter(
-                                      (h) => Number(h.score) - Number(h.par) <= -2
-                                    ).length;
-                                    const rdBirdies = rd.holes.filter(
-                                      (h) => Number(h.score) - Number(h.par) === -1
-                                    ).length;
-                                    const rdPars = rd.holes.filter(
-                                      (h) => Number(h.score) - Number(h.par) === 0
-                                    ).length;
-                                    const rdBogeys = rd.holes.filter(
-                                      (h) => Number(h.score) - Number(h.par) === 1
-                                    ).length;
-                                    const rdDoubles = rd.holes.filter(
-                                      (h) => Number(h.score) - Number(h.par) >= 2
-                                    ).length;
-
+                                  </td>
+                                  {roundColumns.map((rn) => {
+                                    const rdObj = row.roundsByNum[rn];
+                                    const rdDiff =
+                                      rdObj && typeof rdObj.strokes === 'number'
+                                        ? rdObj.strokes - rdObj.par
+                                        : null;
+                                    const isUnderPar = rdDiff !== null && rdDiff < 0;
                                     return (
-                                      <div
-                                        key={rd.id}
-                                        className="overflow-x-auto bg-white border border-slate-200 rounded-lg p-3 shadow-2xs space-y-2"
-                                      >
-                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                          <div className="text-xs font-extrabold text-emerald-950">
-                                            Round {rd.roundNum}: {out}-{inn}&mdash;{rd.strokes} (
-                                            {formatToPar(rd.strokes - rd.par)})
-                                          </div>
-                                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600">
-                                            {rdEagles > 0 && (
-                                              <span className="bg-amber-100 text-amber-950 px-2 py-0.5 rounded font-bold">
-                                                {rdEagles} Eagle{rdEagles > 1 ? 's' : ''}
+                                      <td key={rn} className="py-2.5 px-3 text-center">
+                                        {rdObj ? (
+                                          <span className="inline-flex items-center gap-1">
+                                            <strong
+                                              className={
+                                                isUnderPar
+                                                  ? 'text-red-600 font-black'
+                                                  : 'text-slate-900'
+                                              }
+                                            >
+                                              {rdObj.strokes}
+                                            </strong>
+                                            <span
+                                              className={`text-[10px] font-bold ${
+                                                isUnderPar
+                                                  ? 'text-red-600'
+                                                  : rdDiff > 0
+                                                  ? 'text-slate-500'
+                                                  : 'text-slate-600'
+                                              }`}
+                                            >
+                                              ({formatToPar(rdDiff)})
+                                            </span>
+                                            {row.squad !== 'IND' && !rdObj.counted && (
+                                              <span
+                                                title="Dropped (5th score)"
+                                                className="text-[9px] text-slate-400 font-semibold"
+                                              >
+                                                *
                                               </span>
                                             )}
-                                            <span className="bg-emerald-50 text-emerald-900 border border-emerald-200 px-2 py-0.5 rounded font-bold">
-                                              {rdBirdies} Birdie{rdBirdies !== 1 ? 's' : ''}
-                                            </span>
-                                            <span>{rdPars} Pars</span>
-                                            <span>{rdBogeys} Bogeys</span>
-                                            {rdDoubles > 0 && <span>{rdDoubles} Double+</span>}
-                                          </div>
-                                        </div>
-
-                                        <table className="w-full text-[11px] border-collapse">
-                                          <thead>
-                                            <tr className="bg-slate-100 text-slate-600">
-                                              <th className="p-1.5 text-left">Hole</th>
-                                              {rd.holes.slice(0, 9).map((h) => (
-                                                <th key={h.hole} className="p-1.5 text-center">
-                                                  {h.hole}
-                                                </th>
-                                              ))}
-                                              <th className="p-1.5 text-center font-extrabold bg-slate-200">
-                                                OUT
-                                              </th>
-                                              {rd.holes.slice(9, 18).map((h) => (
-                                                <th key={h.hole} className="p-1.5 text-center">
-                                                  {h.hole}
-                                                </th>
-                                              ))}
-                                              <th className="p-1.5 text-center font-extrabold bg-slate-200">
-                                                IN
-                                              </th>
-                                              <th className="p-1.5 text-center font-extrabold bg-emerald-100 text-emerald-950">
-                                                TOT
-                                              </th>
-                                            </tr>
-                                          </thead>
-                                          <tbody>
-                                            {hasYards && (
-                                              <tr className="text-slate-400 border-b border-slate-100 text-[10px]">
-                                                <td className="p-1 font-semibold">Yards</td>
-                                                {rd.holes.slice(0, 9).map((h) => (
-                                                  <td key={h.hole} className="p-1 text-center">
-                                                    {h.yards || '—'}
-                                                  </td>
-                                                ))}
-                                                <td className="p-1 text-center font-bold bg-slate-50">
-                                                  {outYards || '—'}
-                                                </td>
-                                                {rd.holes.slice(9, 18).map((h) => (
-                                                  <td key={h.hole} className="p-1 text-center">
-                                                    {h.yards || '—'}
-                                                  </td>
-                                                ))}
-                                                <td className="p-1 text-center font-bold bg-slate-50">
-                                                  {inYards || '—'}
-                                                </td>
-                                                <td className="p-1 text-center font-bold bg-emerald-50/60">
-                                                  {outYards + inYards || '—'}
-                                                </td>
-                                              </tr>
-                                            )}
-                                            <tr className="text-slate-500 border-b">
-                                              <td className="p-1.5 font-bold">Par</td>
-                                              {rd.holes.slice(0, 9).map((h) => (
-                                                <td key={h.hole} className="p-1.5 text-center">
-                                                  {h.par}
-                                                </td>
-                                              ))}
-                                              <td className="p-1.5 text-center font-bold bg-slate-50">
-                                                {outPar}
-                                              </td>
-                                              {rd.holes.slice(9, 18).map((h) => (
-                                                <td key={h.hole} className="p-1.5 text-center">
-                                                  {h.par}
-                                                </td>
-                                              ))}
-                                              <td className="p-1.5 text-center font-bold bg-slate-50">
-                                                {inPar}
-                                              </td>
-                                              <td className="p-1.5 text-center font-bold bg-emerald-50">
-                                                {rd.par}
-                                              </td>
-                                            </tr>
-                                            <tr>
-                                              <td className="p-1.5 font-bold text-slate-900">Score</td>
-                                              {rd.holes.slice(0, 9).map((h) => (
-                                                <td key={h.hole} className="p-1 text-center">
-                                                  {renderHoleScoreNotation(h.score, h.par)}
-                                                </td>
-                                              ))}
-                                              <td className="p-1.5 text-center font-extrabold bg-slate-50">
-                                                {out}
-                                              </td>
-                                              {rd.holes.slice(9, 18).map((h) => (
-                                                <td key={h.hole} className="p-1 text-center">
-                                                  {renderHoleScoreNotation(h.score, h.par)}
-                                                </td>
-                                              ))}
-                                              <td className="p-1.5 text-center font-extrabold bg-slate-50">
-                                                {inn}
-                                              </td>
-                                              <td className="p-1.5 text-center font-black bg-emerald-100 text-emerald-950">
-                                                {rd.strokes}
-                                              </td>
-                                            </tr>
-                                          </tbody>
-                                        </table>
-                                      </div>
+                                          </span>
+                                        ) : (
+                                          '—'
+                                        )}
+                                      </td>
                                     );
                                   })}
-                                </td>
-                              </tr>
-                            )}
-                          </React.Fragment>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                )}
-              </div>
+                                  <td
+                                    className={`py-2.5 px-3 text-center font-extrabold ${
+                                      row.toPar < 0 ? 'text-red-600' : 'text-slate-900'
+                                    }`}
+                                  >
+                                    {row.total}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-center font-bold">
+                                    <span
+                                      className={`px-2 py-0.5 rounded ${
+                                        row.toPar < 0
+                                          ? 'bg-red-50 text-red-600 font-black'
+                                          : row.toPar === 0
+                                          ? 'bg-slate-100 text-slate-800'
+                                          : 'text-slate-700'
+                                      }`}
+                                    >
+                                      {formatToPar(row.toPar)}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right">
+                                    {row.holeCards.length > 0 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setExpandedCardKey(isOpen ? '' : row.key)}
+                                        className="text-[11px] font-bold text-emerald-900 hover:text-emerald-700 underline cursor-pointer"
+                                      >
+                                        {isOpen ? 'Hide Card' : 'Full Card'}
+                                      </button>
+                                    ) : (
+                                      <span className="text-slate-400">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+
+                                {isOpen && (
+                                  <tr className="bg-slate-50">
+                                    <td colSpan={totalColSpan} className="p-3.5 space-y-3">
+                                      {/* Scorecard Notation Legend */}
+                                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600 px-1">
+                                        <span className="font-bold uppercase tracking-wider text-slate-500">
+                                          Hole-by-Hole Scorecard Breakdown
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-3">
+                                          <span className="inline-flex items-center gap-1">
+                                            <span className="w-3.5 h-3.5 rounded-full bg-amber-100 border border-amber-500 ring-1 ring-amber-400 inline-block" />
+                                            Eagle (-2)
+                                          </span>
+                                          <span className="inline-flex items-center gap-1">
+                                            <span className="w-3.5 h-3.5 rounded-full bg-emerald-100 border-2 border-emerald-600 inline-block" />
+                                            Birdie (-1)
+                                          </span>
+                                          <span className="inline-flex items-center gap-1">
+                                            <span className="w-3.5 h-3.5 rounded-xs bg-rose-50 border border-rose-400 inline-block" />
+                                            Bogey (+1)
+                                          </span>
+                                          <span className="inline-flex items-center gap-1">
+                                            <span className="w-3.5 h-3.5 rounded-xs bg-rose-100 border border-rose-600 ring-1 ring-rose-500 inline-block" />
+                                            Double+ (+2)
+                                          </span>
+                                        </div>
+                                      </div>
+
+                                      {row.holeCards.map((rd) => {
+                                        const out = rd.holes
+                                          .slice(0, 9)
+                                          .reduce((s, h) => s + (Number(h.score) || 0), 0);
+                                        const inn = rd.holes
+                                          .slice(9, 18)
+                                          .reduce((s, h) => s + (Number(h.score) || 0), 0);
+                                        const outPar = rd.holes
+                                          .slice(0, 9)
+                                          .reduce((s, h) => s + (Number(h.par) || 0), 0);
+                                        const inPar = rd.holes
+                                          .slice(9, 18)
+                                          .reduce((s, h) => s + (Number(h.par) || 0), 0);
+                                        const hasYards = rd.holes.some((h) => Number(h.yards) > 0);
+                                        const outYards = rd.holes
+                                          .slice(0, 9)
+                                          .reduce((s, h) => s + (Number(h.yards) || 0), 0);
+                                        const inYards = rd.holes
+                                          .slice(9, 18)
+                                          .reduce((s, h) => s + (Number(h.yards) || 0), 0);
+
+                                        const rdEagles = rd.holes.filter(
+                                          (h) => Number(h.score) - Number(h.par) <= -2
+                                        ).length;
+                                        const rdBirdies = rd.holes.filter(
+                                          (h) => Number(h.score) - Number(h.par) === -1
+                                        ).length;
+                                        const rdPars = rd.holes.filter(
+                                          (h) => Number(h.score) - Number(h.par) === 0
+                                        ).length;
+                                        const rdBogeys = rd.holes.filter(
+                                          (h) => Number(h.score) - Number(h.par) === 1
+                                        ).length;
+                                        const rdDoubles = rd.holes.filter(
+                                          (h) => Number(h.score) - Number(h.par) >= 2
+                                        ).length;
+                                        const rdToPar = rd.strokes - rd.par;
+
+                                        return (
+                                          <div
+                                            key={rd.id}
+                                            className="overflow-x-auto bg-white border border-slate-200 rounded-lg p-3 shadow-2xs space-y-2"
+                                          >
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                              <div className="text-xs font-extrabold text-slate-900">
+                                                Round {rd.roundNum}: {out}-{inn}&mdash;
+                                                <span
+                                                  className={
+                                                    rdToPar < 0 ? 'text-red-600 font-black' : ''
+                                                  }
+                                                >
+                                                  {rd.strokes} ({formatToPar(rdToPar)})
+                                                </span>
+                                              </div>
+                                              <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600">
+                                                {rdEagles > 0 && (
+                                                  <span className="bg-amber-100 text-amber-950 px-2 py-0.5 rounded font-bold">
+                                                    {rdEagles} Eagle{rdEagles > 1 ? 's' : ''}
+                                                  </span>
+                                                )}
+                                                <span className="bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded font-bold">
+                                                  {rdBirdies} Birdie{rdBirdies !== 1 ? 's' : ''}
+                                                </span>
+                                                <span>{rdPars} Pars</span>
+                                                <span>{rdBogeys} Bogeys</span>
+                                                {rdDoubles > 0 && <span>{rdDoubles} Double+</span>}
+                                              </div>
+                                            </div>
+
+                                            <table className="w-full text-[11px] border-collapse">
+                                              <thead>
+                                                <tr className="bg-slate-100 text-slate-600">
+                                                  <th className="p-1.5 text-left">Hole</th>
+                                                  {rd.holes.slice(0, 9).map((h) => (
+                                                    <th key={h.hole} className="p-1.5 text-center">
+                                                      {h.hole}
+                                                    </th>
+                                                  ))}
+                                                  <th className="p-1.5 text-center font-extrabold bg-slate-200">
+                                                    OUT
+                                                  </th>
+                                                  {rd.holes.slice(9, 18).map((h) => (
+                                                    <th key={h.hole} className="p-1.5 text-center">
+                                                      {h.hole}
+                                                    </th>
+                                                  ))}
+                                                  <th className="p-1.5 text-center font-extrabold bg-slate-200">
+                                                    IN
+                                                  </th>
+                                                  <th className="p-1.5 text-center font-extrabold bg-emerald-100 text-emerald-950">
+                                                    TOT
+                                                  </th>
+                                                </tr>
+                                              </thead>
+                                              <tbody>
+                                                {hasYards && (
+                                                  <tr className="text-slate-400 border-b border-slate-100 text-[10px]">
+                                                    <td className="p-1 font-semibold">Yards</td>
+                                                    {rd.holes.slice(0, 9).map((h) => (
+                                                      <td key={h.hole} className="p-1 text-center">
+                                                        {h.yards || '—'}
+                                                      </td>
+                                                    ))}
+                                                    <td className="p-1 text-center font-bold bg-slate-50">
+                                                      {outYards || '—'}
+                                                    </td>
+                                                    {rd.holes.slice(9, 18).map((h) => (
+                                                      <td key={h.hole} className="p-1 text-center">
+                                                        {h.yards || '—'}
+                                                      </td>
+                                                    ))}
+                                                    <td className="p-1 text-center font-bold bg-slate-50">
+                                                      {inYards || '—'}
+                                                    </td>
+                                                    <td className="p-1 text-center font-bold bg-emerald-50/60">
+                                                      {outYards + inYards || '—'}
+                                                    </td>
+                                                  </tr>
+                                                )}
+                                                <tr className="text-slate-500 border-b">
+                                                  <td className="p-1.5 font-bold">Par</td>
+                                                  {rd.holes.slice(0, 9).map((h) => (
+                                                    <td key={h.hole} className="p-1.5 text-center">
+                                                      {h.par}
+                                                    </td>
+                                                  ))}
+                                                  <td className="p-1.5 text-center font-bold bg-slate-50">
+                                                    {outPar}
+                                                  </td>
+                                                  {rd.holes.slice(9, 18).map((h) => (
+                                                    <td key={h.hole} className="p-1.5 text-center">
+                                                      {h.par}
+                                                    </td>
+                                                  ))}
+                                                  <td className="p-1.5 text-center font-bold bg-slate-50">
+                                                    {inPar}
+                                                  </td>
+                                                  <td className="p-1.5 text-center font-bold bg-emerald-50">
+                                                    {rd.par}
+                                                  </td>
+                                                </tr>
+                                                <tr>
+                                                  <td className="p-1.5 font-bold text-slate-900">
+                                                    Score
+                                                  </td>
+                                                  {rd.holes.slice(0, 9).map((h) => (
+                                                    <td key={h.hole} className="p-1 text-center">
+                                                      {renderHoleScoreNotation(h.score, h.par)}
+                                                    </td>
+                                                  ))}
+                                                  <td className="p-1.5 text-center font-extrabold bg-slate-50">
+                                                    {out}
+                                                  </td>
+                                                  {rd.holes.slice(9, 18).map((h) => (
+                                                    <td key={h.hole} className="p-1 text-center">
+                                                      {renderHoleScoreNotation(h.score, h.par)}
+                                                    </td>
+                                                  ))}
+                                                  <td className="p-1.5 text-center font-extrabold bg-slate-50">
+                                                    {inn}
+                                                  </td>
+                                                  <td
+                                                    className={`p-1.5 text-center font-black bg-emerald-100 ${
+                                                      rdToPar < 0
+                                                        ? 'text-red-600'
+                                                        : 'text-emerald-950'
+                                                    }`}
+                                                  >
+                                                    {rd.strokes}
+                                                  </td>
+                                                </tr>
+                                              </tbody>
+                                            </table>
+                                          </div>
+                                        );
+                                      })}
+                                    </td>
+                                  </tr>
+                                )}
+                              </React.Fragment>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           );
         })
