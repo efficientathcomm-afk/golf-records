@@ -149,9 +149,6 @@ export default async function handler(req, res) {
 
       // Team-level standing object (has schoolName/schoolId, no playerName)
       if (isGettysburgNode(node) && !node.playerName && !node.playerId) {
-        if (!teamNodeSample) {
-          teamNodeSample = JSON.stringify(node).slice(0, 320);
-        }
         const sName = String(node.schoolName || node.teamName || '');
         const tLabel = String(node.teamLabel || '').toUpperCase();
         const pos =
@@ -173,7 +170,7 @@ export default async function handler(req, res) {
       }
 
       // Player-level object matching Clippd's exact schema:
-      // { schoolId: "4038", schoolName: "Gettysburg [A]", teamLabel: "A", playerId: "5378", playerName: "Andrew Ekstrom", playerType: "team", scores: [-3, -3], holes: [...] }
+      // { schoolId: "4038", schoolName: "Gettysburg [A]", teamLabel: "A", playerId: "5378", playerName: "Andrew Ekstrom", playerType: "team", scores: [-3, -3], strokes: [69, 69] }
       if (isGettysburgNode(node) && node.playerName) {
         const playerName = String(node.playerName).trim();
         const clippdPlayerId = node.playerId ? String(node.playerId) : '';
@@ -200,51 +197,46 @@ export default async function handler(req, res) {
               : String(node.position)
             : '';
 
-        // Clippd stores round par-relative scores in node.scores: [-3, -3]
-        if (Array.isArray(node.scores) && node.scores.length > 0) {
-          node.scores.forEach((relVal, rIdx) => {
-            if (relVal === null || relVal === undefined) return;
-            const diff = relVal === 'E' ? 0 : Number(relVal);
-            if (Number.isNaN(diff)) return;
+        const grossArray = Array.isArray(node.strokes) ? node.strokes : [];
+        const relArray = Array.isArray(node.scores) ? node.scores : [];
+        const roundCount = Math.max(grossArray.length, relArray.length);
 
-            const rNum = rIdx + 1;
-            const dedupeKey = `${playerName}__${squad}__R${rNum}`;
-            if (seenKeys.has(dedupeKey)) return;
-            seenKeys.add(dedupeKey);
+        for (let rIdx = 0; rIdx < roundCount; rIdx++) {
+          const explicitGross = Number(grossArray[rIdx]);
+          const relVal = relArray[rIdx];
+          const diff = relVal === 'E' ? 0 : Number(relVal);
 
-            // Check if node.holes has 18 hole scores (either flat numbers or objects)
-            let holes = [];
-            if (Array.isArray(node.holes) && node.holes.length === 18) {
-              holes = node.holes.map((h, hIdx) => {
-                if (typeof h === 'number') {
-                  return { hole: hIdx + 1, par: 4, yards: 0, score: h };
-                }
-                return {
-                  hole: hIdx + 1,
-                  par: Number(h?.par) || 4,
-                  yards: Number(h?.yards || h?.yardage) || 0,
-                  score: Number(h?.score ?? h?.strokes) || ''
-                };
-              });
-            }
+          if (
+            (!explicitGross || Number.isNaN(explicitGross)) &&
+            (relVal === null || relVal === undefined || Number.isNaN(diff))
+          ) {
+            continue;
+          }
 
-            const holeSum =
-              holes.length === 18
-                ? holes.reduce((s, h) => s + (Number(h.score) || 0), 0)
-                : 0;
-            const strokes = holeSum > 0 ? holeSum : defaultPar + diff;
+          const rNum = rIdx + 1;
+          const dedupeKey = `${playerName}__${squad}__R${rNum}`;
+          if (seenKeys.has(dedupeKey)) continue;
+          seenKeys.add(dedupeKey);
 
-            entries.push({
-              clippdPlayerId,
-              playerName,
-              squad,
-              roundNum: rNum,
-              strokes,
-              par: defaultPar,
-              finishPos,
-              status,
-              holes
-            });
+          const strokes =
+            explicitGross && !Number.isNaN(explicitGross) && explicitGross > 40
+              ? explicitGross
+              : defaultPar + diff;
+          const par =
+            explicitGross && !Number.isNaN(explicitGross) && explicitGross > 40 && !Number.isNaN(diff)
+              ? explicitGross - diff
+              : defaultPar;
+
+          entries.push({
+            clippdPlayerId,
+            playerName,
+            squad,
+            roundNum: rNum,
+            strokes,
+            par,
+            finishPos,
+            status,
+            holes: []
           });
         }
       }
@@ -253,115 +245,6 @@ export default async function handler(req, res) {
     };
 
     candidateObjects.forEach(inspectNode);
-
-    // 3. Search ALL of combinedRsc + /scoring/stats by Gettysburg playerIds ("5378", etc.)
-    // in case Clippd stores hole-by-hole objects in a separate RSC chunk keyed by playerId without repeating "Gettysburg"
-    const uniquePlayerIds = Array.from(
-      new Set(entries.map((e) => e.clippdPlayerId).filter(Boolean))
-    );
-
-    let extraRsc = '';
-    try {
-      const statsResp = await fetch(
-        `https://scoreboard.clippd.com/tournaments/${cleanId}/scoring/stats`,
-        { headers }
-      );
-      if (statsResp.ok) {
-        extraRsc = extractRscChunks(await statsResp.text());
-      }
-    } catch {
-      // ignore stats fetch error
-    }
-
-    const fullSearchSpace = `${combinedRsc}\n${extraRsc}`;
-    let playerIdSnippet = '';
-
-    if (uniquePlayerIds.length > 0 && entries.some((e) => !e.holes || e.holes.length !== 18)) {
-      for (const pid of uniquePlayerIds) {
-        const pidRegex = new RegExp(`"playerId"\\s*:\\s*"${pid}"`, 'g');
-        const pidObjects = extractJsonAroundKeyword(fullSearchSpace, pidRegex);
-
-        // Capture a diagnostic snippet of any occurrence of playerId "5378" that isn't the main leaderboard row
-        if (pid === uniquePlayerIds[0] && !playerIdSnippet) {
-          let m;
-          const scanRe = new RegExp(`"playerId"\\s*:\\s*"${pid}"`, 'g');
-          while ((m = scanRe.exec(fullSearchSpace)) !== null) {
-            const slice = fullSearchSpace.slice(Math.max(0, m.index - 80), m.index + 260);
-            if (!slice.includes('"schoolName"')) {
-              playerIdSnippet = slice;
-              break;
-            }
-          }
-        }
-
-        const roundCards = [];
-        const collectCards = (obj) => {
-          if (!obj || typeof obj !== 'object') return;
-          if (Array.isArray(obj)) {
-            obj.forEach(collectCards);
-            return;
-          }
-          if (Array.isArray(obj.holes) && obj.holes.length === 18) {
-            roundCards.push(obj.holes);
-          }
-          Object.values(obj).forEach(collectCards);
-        };
-        pidObjects.forEach(collectCards);
-
-        if (roundCards.length > 0) {
-          if (holeTemplate.length === 0 && typeof roundCards[0][0] === 'object') {
-            holeTemplate = roundCards[0].map((h, i) => ({
-              hole: i + 1,
-              par: Number(h.par) || 4,
-              yards: Number(h.yards || h.yardage || h.distance) || 0
-            }));
-          }
-
-          const playerEntries = entries
-            .filter((e) => e.clippdPlayerId === pid)
-            .sort((a, b) => a.roundNum - b.roundNum);
-
-          playerEntries.forEach((entry, idx) => {
-            const rawHoles = roundCards[idx];
-            if (!rawHoles) return;
-            const builtHoles = rawHoles.map((h, hIdx) => {
-              if (typeof h === 'number') {
-                const tpl = holeTemplate[hIdx] || {};
-                return {
-                  hole: hIdx + 1,
-                  par: Number(tpl.par) || 4,
-                  yards: Number(tpl.yards) || 0,
-                  score: h
-                };
-              }
-              return {
-                hole: hIdx + 1,
-                par: Number(h?.par) || 4,
-                yards: Number(h?.yards || h?.yardage || h?.distance) || 0,
-                score: Number(h?.score ?? h?.strokes ?? h?.gross) || ''
-              };
-            });
-            const sumStrokes = builtHoles.reduce((s, h) => s + (Number(h.score) || 0), 0);
-            const sumPar = builtHoles.reduce((s, h) => s + (Number(h.par) || 0), 0);
-            if (sumStrokes > 0) {
-              entry.holes = builtHoles;
-              entry.strokes = sumStrokes;
-              if (sumPar >= 65 && sumPar <= 76) entry.par = sumPar;
-            }
-          });
-        }
-      }
-    }
-
-    // 4. Diagnostic: Check total non-empty "holes" arrays anywhere in fullSearchSpace
-    let scorecardEndpointHint = '';
-    if (entries.length > 0 && entries.every((e) => !e.holes || e.holes.length !== 18)) {
-      const nonEmptyHolesCount = (fullSearchSpace.match(/"holes"\s*:\s*\[[^\]]+/g) || []).length;
-      const holeObjSample = (fullSearchSpace.match(/"holes"\s*:\s*\[[^\]]{10,320}/) || ['none'])[0];
-      scorecardEndpointHint = `NonEmptyHolesInRSC: ${nonEmptyHolesCount} | HoleSample: ${holeObjSample} | PidSample: ${
-        playerIdSnippet || 'none'
-      }`;
-    }
 
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
 
@@ -375,7 +258,7 @@ export default async function handler(req, res) {
       debugNote:
         entries.length === 0
           ? `RSC chunks: ${rscPlayerText.length} bytes, candidate objects: ${candidateObjects.length}, but 0 round entries extracted.`
-          : scorecardEndpointHint
+          : 'Clippd SSR provides round totals & squads; use Smart Paste if you also want 18-hole cards.'
     });
   } catch (err) {
     return res.status(500).json({
