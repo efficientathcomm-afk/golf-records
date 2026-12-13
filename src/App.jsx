@@ -5545,6 +5545,16 @@ function EventScorecardsSection({
           Expand any golfer with a saved 18-hole card to inspect Front 9 / Back 9 splits and hole scores.
         </p>
       </div>
+
+      {seasonComps.length === 0 ? (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 text-center text-xs text-slate-500">
+          No tournaments with rounds logged for this season/term filter yet.
+        </div>
+      ) : (
+        seasonComps.map((t) => {
+          const tRounds = seasonRounds.filter((r) => r.tournamentId === t.id);
+          const crs = courseMap[t.courseId];
+
           // Group rounds by (playerId + squad) and deduplicate any leftover rounds per roundNum
           const byEntry = {};
           tRounds.forEach((r) => {
