@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { initializeApp, getApps } from 'firebase/app';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import {
-  getFirestore,
+  initializeFirestore,
   collection,
   getDocs,
   writeBatch,
@@ -52,15 +52,43 @@ const firebaseConfig = {
   measurementId: 'G-LJ8YTJ2X1C'
 };
 
-// Initialize Firebase
-const app = initializeApp(firebaseConfig);
-const db = getFirestore(app);
-
 const GOLF_COLLECTIONS = {
   roster: 'golf_roster',
   courses: 'golf_courses',
   tournaments: 'golf_tournaments',
   rounds: 'golf_rounds'
+};
+
+let db = null;
+let firebaseInitError = '';
+
+try {
+  const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+  db = getFirestore(app);
+} catch (err) {
+  firebaseInitError = err?.message || 'Failed to initialize Firebase app.';
+}
+
+const withTimeout = (promise, ms = 7000) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Firestore request timed out after ${ms}ms.`));
+    }, ms);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+
+const formatCloudError = (err) => {
+  if (!err) return 'Unknown Firestore error.';
+  const code = err.code ? `[${err.code}] ` : '';
+  return `${code}${err.message || String(err)}`;
 };
 
 // ============================================================================
@@ -286,87 +314,84 @@ export default function App() {
   const [rounds, setRounds] = useState(INITIAL_ROUNDS);
 
   // --- REAL FIRESTORE SYNC HANDLER (On mount & manual refresh) ---
-  const syncFromFirestore = useCallback(
-    async (isManual = false) => {
-      if (!db) {
-        setLoading(false);
-        setCloudStatus('error');
-        const msg = firebaseInitError || 'Firestore database instance was not initialized.';
-        setCloudDetail(msg);
-        if (isManual) setStatusBanner(`Cloud Sync Error: ${msg}`);
-        return;
-      }
+  const syncFromFirestore = async (isManual = false) => {
+    if (!db) {
+      setLoading(false);
+      setCloudStatus('error');
+      const msg = firebaseInitError || 'Firestore database instance was not initialized.';
+      setCloudDetail(msg);
+      if (isManual) setStatusBanner(`Cloud Sync Error: ${msg}`);
+      return;
+    }
 
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        setLoading(false);
-        setCloudStatus('offline');
-        setCloudDetail('Browser reports offline mode. Showing local/seed data.');
-        if (isManual) setStatusBanner('Offline: Unable to reach Firestore.');
-        return;
-      }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setLoading(false);
+      setCloudStatus('offline');
+      setCloudDetail('Browser reports offline mode. Showing local/seed data.');
+      if (isManual) setStatusBanner('Offline: Unable to reach Firestore.');
+      return;
+    }
 
-      setLoading(true);
-      setCloudStatus('syncing');
-      setCloudDetail('Reading golf_roster, golf_courses, golf_tournaments, and golf_rounds...');
+    setLoading(true);
+    setCloudStatus('syncing');
+    setCloudDetail('Reading golf_roster, golf_courses, golf_tournaments, and golf_rounds...');
 
-      try {
-        const [rosterSnap, coursesSnap, tournamentsSnap, roundsSnap] = await withTimeout(
-          Promise.all([
-            getDocs(collection(db, GOLF_COLLECTIONS.roster)),
-            getDocs(collection(db, GOLF_COLLECTIONS.courses)),
-            getDocs(collection(db, GOLF_COLLECTIONS.tournaments)),
-            getDocs(collection(db, GOLF_COLLECTIONS.rounds))
-          ]),
-          8000
+    try {
+      const [rosterSnap, coursesSnap, tournamentsSnap, roundsSnap] = await withTimeout(
+        Promise.all([
+          getDocs(collection(db, GOLF_COLLECTIONS.roster)),
+          getDocs(collection(db, GOLF_COLLECTIONS.courses)),
+          getDocs(collection(db, GOLF_COLLECTIONS.tournaments)),
+          getDocs(collection(db, GOLF_COLLECTIONS.rounds))
+        ]),
+        8000
+      );
+
+      const cloudRoster = rosterSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const cloudCourses = coursesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const cloudTournaments = tournamentsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const cloudRounds = roundsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+      // Use Firestore records when present; keep seed data when a collection is currently empty
+      if (cloudRoster.length > 0) setRoster(cloudRoster);
+      if (cloudCourses.length > 0) setCourses(cloudCourses);
+      if (cloudTournaments.length > 0) setTournaments(cloudTournaments);
+      if (cloudRounds.length > 0) setRounds(cloudRounds);
+
+      const totalCloudDocs =
+        cloudRoster.length + cloudCourses.length + cloudTournaments.length + cloudRounds.length;
+
+      setCloudStatus('synced');
+      setCloudDetail(
+        totalCloudDocs > 0
+          ? `Confirmed Firestore read (${totalCloudDocs} total docs across 4 collections).`
+          : 'Confirmed Firestore connection (collections empty; using local seed data until written).'
+      );
+
+      if (isManual) {
+        setStatusBanner(
+          `Confirmed Firestore sync (${cloudRoster.length} roster, ${cloudRounds.length} rounds in cloud).`
         );
-
-        const cloudRoster = rosterSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        const cloudCourses = coursesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        const cloudTournaments = tournamentsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        const cloudRounds = roundsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-
-        // Use Firestore records when present; keep seed data when a collection is currently empty
-        if (cloudRoster.length > 0) setRoster(cloudRoster);
-        if (cloudCourses.length > 0) setCourses(cloudCourses);
-        if (cloudTournaments.length > 0) setTournaments(cloudTournaments);
-        if (cloudRounds.length > 0) setRounds(cloudRounds);
-
-        const totalCloudDocs =
-          cloudRoster.length + cloudCourses.length + cloudTournaments.length + cloudRounds.length;
-
-        setCloudStatus('synced');
-        setCloudDetail(
-          totalCloudDocs > 0
-            ? `Confirmed Firestore read (${totalCloudDocs} total docs across 4 collections).`
-            : 'Confirmed Firestore connection (collections empty; using local seed data until written).'
-        );
-
-        if (isManual) {
-          setStatusBanner(
-            `Confirmed Firestore sync (${cloudRoster.length} roster, ${cloudRounds.length} rounds in cloud).`
-          );
-        }
-      } catch (err) {
-        const detail = formatCloudError(err);
-        const isOfflineErr =
-          (typeof navigator !== 'undefined' && navigator.onLine === false) ||
-          /offline|network|failed to fetch|unavailable/i.test(detail);
-
-        setCloudStatus(isOfflineErr ? 'offline' : 'error');
-        setCloudDetail(detail);
-        if (isManual) {
-          setStatusBanner(`Cloud sync failed: ${detail}`);
-        }
-      } finally {
-        setLoading(false);
       }
-    },
-    []
-  );
+    } catch (err) {
+      const detail = formatCloudError(err);
+      const isOfflineErr =
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        /offline|network|failed to fetch|unavailable/i.test(detail);
+
+      setCloudStatus(isOfflineErr ? 'offline' : 'error');
+      setCloudDetail(detail);
+      if (isManual) {
+        setStatusBanner(`Cloud sync failed: ${detail}`);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     syncFromFirestore(false);
-  }, [syncFromFirestore]);
+  }, []);
 
   // Helper to persist a document to Firestore safely without blocking local UI
   const persistDocToFirestore = async (collectionName, docId, payload, entityLabel) => {
