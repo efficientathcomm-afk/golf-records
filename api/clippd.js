@@ -107,11 +107,17 @@ export default async function handler(req, res) {
     let bTeamPlace = '';
     let totalTeams = 0;
     let holeTemplate = [];
+    let teamNodeSample = '';
 
-    // Also try to count total teams in team RSC payload
-    const teamStandingsMatches = rscTeamText.match(/"schoolId"\s*:\s*"\d+"/g);
-    if (teamStandingsMatches && teamStandingsMatches.length > 0) {
-      totalTeams = teamStandingsMatches.length;
+    // Count unique teams in team RSC payload (using teamId or schoolId+teamLabel)
+    const uniqueTeamKeys = new Set();
+    const teamStandingsRegex = /"schoolId"\s*:\s*"(\d+)"[^}]*?"teamLabel"\s*:\s*"([^"]*)"/g;
+    let tm;
+    while ((tm = teamStandingsRegex.exec(rscTeamText)) !== null) {
+      uniqueTeamKeys.add(`${tm[1]}_${tm[2]}`);
+    }
+    if (uniqueTeamKeys.size > 0) {
+      totalTeams = uniqueTeamKeys.size;
     }
 
     const isGettysburgNode = (node) => {
@@ -143,9 +149,18 @@ export default async function handler(req, res) {
 
       // Team-level standing object (has schoolName/schoolId, no playerName)
       if (isGettysburgNode(node) && !node.playerName && !node.playerId) {
+        if (!teamNodeSample) {
+          teamNodeSample = JSON.stringify(node).slice(0, 320);
+        }
         const sName = String(node.schoolName || node.teamName || '');
         const tLabel = String(node.teamLabel || '').toUpperCase();
-        const pos = node.position ?? node.rank ?? node.place ?? node.pos ?? node.standing;
+        const pos =
+          node.position ??
+          node.rank ??
+          node.place ??
+          node.pos ??
+          node.standing ??
+          node.currentPosition;
         if (pos !== undefined && pos !== null && String(pos).trim() !== '') {
           const posFormatted =
             node.isTied || node.tied ? `T-${pos}` : String(pos);
@@ -358,11 +373,11 @@ export default async function handler(req, res) {
           } catch {
             // skip script fetch error
           }
-        })
-      );
-
-      scorecardEndpointHint = `JS chunks scanned: ${scriptSrcs.length}; hints: ${
-        Array.from(apiHints).slice(0, 18).join(' | ') || 'none matched'
+      scorecardEndpointHint = `TeamSample: ${teamNodeSample || 'none'} | Hints: ${
+        Array.from(apiHints)
+          .filter((h) => !h.includes('cloudinary'))
+          .slice(0, 12)
+          .join(' | ') || 'none'
       }`;
     }
 
