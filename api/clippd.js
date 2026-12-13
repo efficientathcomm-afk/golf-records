@@ -188,6 +188,26 @@ export default async function handler(req, res) {
       return String(node.schoolId) === '4038' || /gettysburg/i.test(sName);
     };
 
+    // Detect tied ranks across the full player leaderboard so single ranks become "T-2" when tied
+    const rankOccurrences = {};
+    const playerResultsMatch = rscPlayerText.match(/"playerLeaderboard"\s*:\s*\{[\s\S]*?"results"\s*:\s*(\[[\s\S]*?\])\s*,\s*"tournamentId"/);
+    if (playerResultsMatch) {
+      try {
+        const allPlayers = JSON.parse(playerResultsMatch[1]);
+        if (Array.isArray(allPlayers)) {
+          allPlayers.forEach((p) => {
+            const rk = p?.currentRank ?? p?.position ?? p?.rank;
+            if (rk !== undefined && rk !== null && String(rk).trim() !== '') {
+              const key = String(rk).trim();
+              rankOccurrences[key] = (rankOccurrences[key] || 0) + 1;
+            }
+          });
+        }
+      } catch {
+        // fallback to isTied flag only
+      }
+    }
+
     const inspectNode = (node) => {
       if (!node || typeof node !== 'object') return;
       if (Array.isArray(node)) {
@@ -246,10 +266,18 @@ export default async function handler(req, res) {
           rawStatus === 'WD' ? 'WD' : rawStatus === 'DQ' ? 'DQ' : 'OK';
 
         const rankVal = node.currentRank ?? node.position ?? node.rank;
-        const finishPos =
-          rankVal !== undefined && rankVal !== null && String(rankVal) !== ''
-            ? String(rankVal)
+        const rankStr =
+          rankVal !== undefined && rankVal !== null && String(rankVal).trim() !== ''
+            ? String(rankVal).trim()
             : '';
+        const isTiedPlayer =
+          Boolean(node.isTied || node.tied) ||
+          (rankStr && (rankOccurrences[rankStr] || 0) > 1);
+        const finishPos = rankStr
+          ? isTiedPlayer && !/^T/i.test(rankStr)
+            ? `T-${rankStr}`
+            : rankStr
+          : '';
 
         const grossArray = Array.isArray(node.strokes) ? node.strokes : [];
         const relArray = Array.isArray(node.scores) ? node.scores : [];
