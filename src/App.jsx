@@ -35,7 +35,10 @@ import {
   Check,
   Award,
   TrendingDown,
-  FileText
+  FileText,
+  UserPlus,
+  GitMerge,
+  Download
 } from 'lucide-react';
 
 // ============================================================================
@@ -55,7 +58,9 @@ const GOLF_COLLECTIONS = {
   roster: 'golf_roster',
   courses: 'golf_courses',
   tournaments: 'golf_tournaments',
-  rounds: 'golf_rounds'
+  rounds: 'golf_rounds',
+  eventSeries: 'golf_event_series',
+  seasons: 'golf_seasons'
 };
 
 let db = null;
@@ -263,8 +268,183 @@ const INITIAL_ROUNDS = [
 ];
 
 // ============================================================================
-// 2. UTILITY HELPERS
+// 2. NORMALIZATION, IDENTITY & PARSER HELPERS (MATCHING WRESTLING)
 // ============================================================================
+function slugifyId(prefix, val) {
+  return (
+    prefix +
+    '_' +
+    String(val || '')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '')
+  );
+}
+
+function splitFirstLastName(fullName) {
+  const clean = String(fullName || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return { firstName: '', lastName: '' };
+  const parts = clean.split(' ');
+  if (parts.length === 1) return { firstName: parts[0], lastName: '' };
+  const suffixes = new Set(['jr', 'jr.', 'sr', 'sr.', 'ii', 'iii', 'iv', 'v']);
+  if (parts.length >= 3 && suffixes.has(parts[parts.length - 1].toLowerCase())) {
+    return {
+      firstName: parts.slice(0, -2).join(' '),
+      lastName: parts.slice(-2).join(' ')
+    };
+  }
+  return {
+    firstName: parts[0],
+    lastName: parts.slice(1).join(' ')
+  };
+}
+
+function generateAliases(fullName) {
+  const clean = String(fullName || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return [];
+  const { firstName, lastName } = splitFirstLastName(clean);
+  const set = new Set([clean, clean.toLowerCase()]);
+  if (firstName && lastName) {
+    set.add(`${firstName[0]}. ${lastName}`);
+    set.add(`${lastName}, ${firstName}`);
+  }
+  return Array.from(set);
+}
+
+function normalizePersonKey(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function levenshtein(a, b) {
+  const m = a.length;
+  const n = b.length;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m][n];
+}
+
+function resolveAthleteIdentity(rawName, genderRoster) {
+  const norm = normalizePersonKey(rawName);
+  if (!norm) return { matchType: 'new', athlete: null, candidates: [] };
+
+  for (const athlete of genderRoster) {
+    const pool = [athlete.name, ...(athlete.aliases || [])].map(normalizePersonKey);
+    if (pool.includes(norm)) {
+      return { matchType: 'exact', athlete, candidates: [athlete] };
+    }
+  }
+
+  const parts = norm.split(' ');
+  const firstInit = parts[0]?.[0] || '';
+  const lastName = parts.slice(1).join(' ');
+
+  const candidates = genderRoster.filter((athlete) => {
+    const aNorm = normalizePersonKey(athlete.name);
+    if (levenshtein(norm, aNorm) <= 2) return true;
+    const aParts = aNorm.split(' ');
+    const aFirstInit = aParts[0]?.[0] || '';
+    const aLastName = aParts.slice(1).join(' ');
+    return Boolean(lastName && aLastName === lastName && firstInit && firstInit === aFirstInit);
+  });
+
+  if (candidates.length > 0) {
+    return { matchType: 'fuzzy', athlete: candidates[0], candidates };
+  }
+
+  return { matchType: 'new', athlete: null, candidates: [] };
+}
+
+function canonicalizeEventTitle(rawTitle) {
+  let clean = String(rawTitle || '').trim();
+  clean = clean.replace(/^(vs\.?|at|@)\s+/i, '');
+  clean = clean.replace(/^(19|20)\d{2}(?:-\d{2})?\s+/, '');
+  clean = clean.replace(/\s+(19|20)\d{2}(?:-\d{2})?$/, '');
+  clean = clean.replace(/\s+#\d+$/, '');
+  return clean.replace(/\s+/g, ' ').trim();
+}
+
+function resolveCanonicalEventSeries(rawName, genderSeries) {
+  const canonicalTitle = canonicalizeEventTitle(rawName);
+  const norm = normalizePersonKey(canonicalTitle);
+  if (!norm) return { matchType: 'new', series: null, canonicalTitle };
+
+  for (const s of genderSeries) {
+    const pool = [s.title, ...(s.aliases || [])].map(normalizePersonKey);
+    if (pool.includes(norm)) {
+      return { matchType: 'exact', series: s, canonicalTitle: s.title };
+    }
+  }
+
+  const fuzzy = genderSeries.find((s) => {
+    const sNorm = normalizePersonKey(s.title);
+    return levenshtein(norm, sNorm) <= 3 || sNorm.includes(norm) || norm.includes(sNorm);
+  });
+
+  if (fuzzy) {
+    return { matchType: 'fuzzy', series: fuzzy, canonicalTitle };
+  }
+
+  return { matchType: 'new', series: null, canonicalTitle };
+}
+
+function normalizeScheduleDate(rawDate, seasonId) {
+  const s = String(rawDate || '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const mFull = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  if (mFull) {
+    const mm = mFull[1].padStart(2, '0');
+    const dd = mFull[2].padStart(2, '0');
+    const yy = mFull[3].length === 2 ? `20${mFull[3]}` : mFull[3];
+    return `${yy}-${mm}-${dd}`;
+  }
+  const mShort = s.match(/^(\d{1,2})\/(\d{1,2})$/);
+  if (mShort) {
+    const monthNum = Number(mShort[1]);
+    const mm = mShort[1].padStart(2, '0');
+    const dd = mShort[2].padStart(2, '0');
+    const startYear = Number(String(seasonId || '2026-27').slice(0, 4)) || 2026;
+    const year = monthNum >= 7 ? startYear : startYear + 1;
+    return `${year}-${mm}-${dd}`;
+  }
+  return s;
+}
+
+function inferTermFromDate(isoDate, explicitTerm = '') {
+  const cleanTerm = String(explicitTerm || '').trim().toUpperCase();
+  if (cleanTerm === 'FALL' || cleanTerm === 'SPRING') return cleanTerm;
+  const isoMatch = String(isoDate || '').match(/^\d{4}-(\d{2})-\d{2}$/);
+  if (isoMatch) {
+    const month = Number(isoMatch[1]);
+    return month >= 7 && month <= 12 ? 'FALL' : 'SPRING';
+  }
+  return 'FALL';
+}
+
+function downloadTextFile(filename, content, mimeType = 'text/plain;charset=utf-8;') {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 const formatToPar = (diff) => {
   if (diff === null || diff === undefined || Number.isNaN(diff)) return '-';
   if (diff === 0) return 'E';
@@ -278,20 +458,30 @@ const formatDateMDYYYY = (isoStr) => {
   return `${Number(m)}/${Number(d)}/${y}`;
 };
 
-// Extract final surname token for alphabetical sorting from a single canonical name
+function renderLucideIcon(IconComp, className = 'w-4 h-4') {
+  if (!IconComp) return null;
+  if (React.isValidElement(IconComp)) {
+    return React.cloneElement(IconComp, { className });
+  }
+  if (typeof IconComp === 'function' || (typeof IconComp === 'object' && IconComp.$$typeof)) {
+    return React.createElement(IconComp, { className });
+  }
+  return null;
+}
+
 const getSortLastName = (fullName = '') => {
-  const parts = fullName.trim().split(/\s+/);
-  return parts.length > 0 ? parts[parts.length - 1] : '';
+  const { lastName, firstName } = splitFirstLastName(fullName);
+  return lastName || firstName || '';
 };
 
-// Generate standard scoreboard aliases ("D. Casanta", "Casanta, Daniel") from a single name
-const buildNameAliases = (fullName = '') => {
-  const parts = fullName.trim().split(/\s+/);
-  if (parts.length < 2) return [];
-  const first = parts[0];
-  const last = parts.slice(1).join(' ');
-  return [`${first[0]}. ${last}`, `${last}, ${first}`];
-};
+function compareEventsChronological(a, b) {
+  const dateCmp = String(a?.startDate || '9999-99-99').localeCompare(String(b?.startDate || '9999-99-99'));
+  if (dateCmp !== 0) return dateCmp;
+  const orderA = a?.eventOrder != null ? Number(a.eventOrder) : 999;
+  const orderB = b?.eventOrder != null ? Number(b.eventOrder) : 999;
+  if (orderA !== orderB) return orderA - orderB;
+  return String(a?.name || '').localeCompare(String(b?.name || ''));
+}
 
 // ============================================================================
 // 3. MAIN APPLICATION SHELL
@@ -300,12 +490,12 @@ export default function App() {
   // --- PARTITION & NAVIGATION STATE ---
   const [gender, setGender] = useState('M'); // 'M' | 'W'
   const [activePillar, setActivePillar] = useState('home'); // 'home' | 'master' | 'ingest' | 'boxscores' | 'stats' | 'records'
-  const [masterSection, setMasterSection] = useState('roster'); // 'roster' | 'courses' | 'schedule'
+  const [masterSection, setMasterSection] = useState('roster'); // 'roster' | 'schedule' | 'courses' | 'seasons'
   const [selectedSeason, setSelectedSeason] = useState('2026-27');
   const [termFilter, setTermFilter] = useState('ALL'); // 'ALL' | 'FALL' | 'SPRING'
 
   // --- CLOUD SYNC & UI FEEDBACK STATE (Never falsely 'synced' before verified read) ---
-  const [cloudStatus, setCloudStatus] = useState(db ? 'syncing' : 'error'); // 'synced' | 'syncing' | 'error' | 'offline'
+  const [cloudStatus, setCloudStatus] = useState(db ? 'syncing' : 'error');
   const [cloudDetail, setCloudDetail] = useState(
     db
       ? 'Connecting to Firestore project golf-records...'
@@ -315,7 +505,6 @@ export default function App() {
   const [statusBanner, setStatusBanner] = useState('');
   const [globalSearch, setGlobalSearch] = useState('');
   const [inspectedAthlete, setInspectedAthlete] = useState(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
   // --- CORE DATA STORES ---
   const [seasons, setSeasons] = useState(INITIAL_SEASONS);
@@ -323,6 +512,20 @@ export default function App() {
   const [courses, setCourses] = useState(INITIAL_COURSES);
   const [tournaments, setTournaments] = useState(INITIAL_TOURNAMENTS);
   const [rounds, setRounds] = useState(INITIAL_ROUNDS);
+  const [eventSeries, setEventSeries] = useState([
+    {
+      id: 'series_m_gettysburg_fall_invitational',
+      gender: 'M',
+      title: 'Gettysburg Fall Invitational',
+      aliases: ['Gettysburg Fall Invitational']
+    },
+    {
+      id: 'series_w_gettysburg_womens_fall_classic',
+      gender: 'W',
+      title: 'Gettysburg Women’s Fall Classic',
+      aliases: ['Gettysburg Women’s Fall Classic']
+    }
+  ]);
 
   // --- REAL FIRESTORE SYNC HANDLER (On mount & manual refresh) ---
   const syncFromFirestore = async (isManual = false) => {
@@ -345,39 +548,51 @@ export default function App() {
 
     setLoading(true);
     setCloudStatus('syncing');
-    setCloudDetail('Authenticating and reading golf_roster, golf_courses, golf_tournaments, and golf_rounds...');
+    setCloudDetail('Authenticating and reading golf collections from project golf-records...');
 
     try {
       await ensureSignedIn();
 
-      const [rosterSnap, coursesSnap, tournamentsSnap, roundsSnap] = await withTimeout(
-        Promise.all([
-          getDocs(collection(db, GOLF_COLLECTIONS.roster)),
-          getDocs(collection(db, GOLF_COLLECTIONS.courses)),
-          getDocs(collection(db, GOLF_COLLECTIONS.tournaments)),
-          getDocs(collection(db, GOLF_COLLECTIONS.rounds))
-        ]),
-        8000
-      );
+      const [rosterSnap, coursesSnap, tournamentsSnap, roundsSnap, seriesSnap, seasonsSnap] =
+        await withTimeout(
+          Promise.all([
+            getDocs(collection(db, GOLF_COLLECTIONS.roster)),
+            getDocs(collection(db, GOLF_COLLECTIONS.courses)),
+            getDocs(collection(db, GOLF_COLLECTIONS.tournaments)),
+            getDocs(collection(db, GOLF_COLLECTIONS.rounds)),
+            getDocs(collection(db, GOLF_COLLECTIONS.eventSeries)),
+            getDocs(collection(db, GOLF_COLLECTIONS.seasons))
+          ]),
+          8000
+        );
 
       const cloudRoster = rosterSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
       const cloudCourses = coursesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
       const cloudTournaments = tournamentsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
       const cloudRounds = roundsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const cloudSeries = seriesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const cloudSeasons = seasonsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
-      // Use Firestore records when present; keep seed data when a collection is currently empty
       if (cloudRoster.length > 0) setRoster(cloudRoster);
       if (cloudCourses.length > 0) setCourses(cloudCourses);
       if (cloudTournaments.length > 0) setTournaments(cloudTournaments);
       if (cloudRounds.length > 0) setRounds(cloudRounds);
+      if (cloudSeries.length > 0) setEventSeries(cloudSeries);
+      if (cloudSeasons.length > 0) {
+        setSeasons(cloudSeasons.sort((a, b) => b.seasonId.localeCompare(a.seasonId)));
+      }
 
       const totalCloudDocs =
-        cloudRoster.length + cloudCourses.length + cloudTournaments.length + cloudRounds.length;
+        cloudRoster.length +
+        cloudCourses.length +
+        cloudTournaments.length +
+        cloudRounds.length +
+        cloudSeries.length;
 
       setCloudStatus('synced');
       setCloudDetail(
         totalCloudDocs > 0
-          ? `Confirmed Firestore read (${totalCloudDocs} total docs across 4 collections).`
+          ? `Confirmed Firestore read (${totalCloudDocs} total docs across golf collections).`
           : 'Confirmed Firestore connection (collections empty; using local seed data until written).'
       );
 
@@ -420,12 +635,16 @@ export default function App() {
       await withTimeout(setDoc(doc(db, collectionName, docId), payload), 7000);
       setCloudStatus('synced');
       setCloudDetail(`Confirmed write to ${collectionName}/${docId} in project golf-records.`);
-      setStatusBanner(`${entityLabel} saved to local state and Firestore (${collectionName}).`);
+      if (entityLabel) {
+        setStatusBanner(`${entityLabel} saved to local state and Firestore.`);
+      }
     } catch (err) {
       const detail = formatCloudError(err);
       setCloudStatus('error');
       setCloudDetail(`Write to ${collectionName}/${docId} failed: ${detail}`);
-      setStatusBanner(`${entityLabel} saved locally, but Firestore write failed: ${detail}`);
+      if (entityLabel) {
+        setStatusBanner(`${entityLabel} saved locally, but Firestore write failed: ${detail}`);
+      }
     }
   };
 
@@ -441,22 +660,35 @@ export default function App() {
   }, [roster, gender]);
 
   const seasonRoster = useMemo(() => {
-    if (selectedSeason === 'ALL') return genderRoster;
-    return genderRoster.filter((p) => !p.seasons || p.seasons.includes(selectedSeason));
+    return genderRoster
+      .filter((p) => !p.seasons || p.seasons.includes(selectedSeason))
+      .map((p) => ({
+        ...p,
+        displayClassYear: p.seasonMeta?.[selectedSeason]?.classYear || p.classYear || ''
+      }));
   }, [genderRoster, selectedSeason]);
 
+  const genderSeries = useMemo(() => {
+    return eventSeries
+      .filter((s) => s.gender === gender)
+      .sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+  }, [eventSeries, gender]);
+
+  const genderCompetitions = useMemo(() => {
+    return tournaments.filter((t) => t.gender === gender);
+  }, [tournaments, gender]);
+
   const seasonComps = useMemo(() => {
-    return tournaments
-      .filter((t) => t.gender === gender)
-      .filter((t) => (selectedSeason === 'ALL' ? true : t.season === selectedSeason))
+    return genderCompetitions
+      .filter((t) => t.season === selectedSeason)
       .filter((t) => (termFilter === 'ALL' ? true : t.term === termFilter))
-      .sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
-  }, [tournaments, gender, selectedSeason, termFilter]);
+      .sort(compareEventsChronological);
+  }, [genderCompetitions, selectedSeason, termFilter]);
 
   const seasonRounds = useMemo(() => {
     return rounds.filter((r) => {
       if (r.gender !== gender) return false;
-      if (selectedSeason !== 'ALL' && r.season !== selectedSeason) return false;
+      if (r.season !== selectedSeason) return false;
       if (termFilter !== 'ALL' && r.term !== termFilter) return false;
       return r.status === 'OK' && typeof r.strokes === 'number';
     });
@@ -512,156 +744,104 @@ export default function App() {
     };
   }, [seasonRounds]);
 
-  // --- CRUD HANDLERS (Local state + Firestore persistence) ---
-  const handleAddSeason = (newSeasonId) => {
-    const clean = (newSeasonId || '').trim();
-    if (!clean) return;
-    if (!seasons.some((s) => s.seasonId === clean)) {
-      setSeasons((prev) =>
-        [{ seasonId: clean, label: clean }, ...prev].sort((a, b) =>
-          b.seasonId.localeCompare(a.seasonId)
-        )
-      );
-    }
-    setSelectedSeason(clean);
-    setStatusBanner(`Switched to ${clean} season.`);
-  };
-
-  const handleCarryOverReturners = async (fromSeason, toSeason) => {
-    const target = toSeason === 'ALL' ? '2026-27' : toSeason;
-    const source = fromSeason || '2025-26';
-    const nextClass = { 'Fr.': 'So.', 'So.': 'Jr.', 'Jr.': 'Sr.', 'Sr.': 'Gr.', 'Gr.': 'Gr.' };
-
-    const candidates = roster.filter(
-      (p) =>
-        p.gender === gender &&
-        (p.seasons || []).includes(source) &&
-        !(p.seasons || []).includes(target) &&
-        p.classYear !== 'Sr.' &&
-        p.classYear !== 'Gr.'
-    );
-
-    if (candidates.length === 0) {
-      setStatusBanner(`No eligible underclassmen from ${source} left to carry over into ${target}.`);
-      return;
-    }
-
-    const updatedMap = new Map();
-    candidates.forEach((p) => {
-      updatedMap.set(p.id, {
-        ...p,
-        classYear: nextClass[p.classYear] || p.classYear,
-        seasons: Array.from(new Set([...(p.seasons || []), target])),
-        active: true
-      });
+  // --- WRESTLING-STYLE MASTER DATA HANDLERS ---
+  const persistSeasonItem = async (seasonObj) => {
+    setSeasons((prev) => {
+      const exists = prev.some((s) => s.seasonId === seasonObj.seasonId);
+      const next = exists
+        ? prev.map((s) => (s.seasonId === seasonObj.seasonId ? seasonObj : s))
+        : [...prev, seasonObj];
+      return next.sort((a, b) => b.seasonId.localeCompare(a.seasonId));
     });
-
-    setRoster((prev) => prev.map((p) => updatedMap.get(p.id) || p));
-
-    if (!db) {
-      setStatusBanner(
-        `Carried over ${candidates.length} returners from ${source} to ${target} locally.`
-      );
-      return;
-    }
-
-    try {
-      await ensureSignedIn();
-      await withTimeout(
-        Promise.all(
-          Array.from(updatedMap.values()).map((item) =>
-            setDoc(doc(db, GOLF_COLLECTIONS.roster, item.id), item)
-          )
-        ),
-        10000
-      );
-      setCloudStatus('synced');
-      setStatusBanner(
-        `Carried over ${candidates.length} returners from ${source} to ${target} and synced to Firestore.`
-      );
-    } catch (err) {
-      const detail = formatCloudError(err);
-      setCloudStatus('error');
-      setStatusBanner(`Carried over locally, but Firestore sync failed: ${detail}`);
-    }
-  };
-
-  const handleUpdatePlayer = async (updatedPlayer) => {
-    setRoster((prev) => prev.map((p) => (p.id === updatedPlayer.id ? updatedPlayer : p)));
+    setSelectedSeason(seasonObj.seasonId);
     await persistDocToFirestore(
-      GOLF_COLLECTIONS.roster,
-      updatedPlayer.id,
-      updatedPlayer,
-      `Updated ${updatedPlayer.name}`
+      GOLF_COLLECTIONS.seasons,
+      seasonObj.seasonId,
+      seasonObj,
+      `Season ${seasonObj.label}`
     );
   };
 
-  const handleAddPlayer = async (playerObj) => {
-    const cleanName = (playerObj.name || '').trim().replace(/\s+/g, ' ');
+  const persistRosterItem = async (wrestlerObj) => {
+    const cleanName = String(wrestlerObj.name || '').trim().replace(/\s+/g, ' ');
     if (!cleanName) return;
-    const newEntry = {
-      id: `plr-${gender.toLowerCase()}-${Date.now()}`,
+
+    const id = wrestlerObj.id || slugifyId(`plr_${gender.toLowerCase()}`, cleanName);
+    const mergedAliases = Array.from(
+      new Set([...(wrestlerObj.aliases || []), ...generateAliases(cleanName)])
+    );
+    const seasonMeta = {
+      ...(wrestlerObj.seasonMeta || {}),
+      [selectedSeason]: {
+        classYear: wrestlerObj.classYear || 'Fr.'
+      }
+    };
+
+    const payload = {
+      ...wrestlerObj,
+      id,
       gender,
       name: cleanName,
-      classYear: playerObj.classYear || 'Fr.',
-      hometown: playerObj.hometown?.trim() || '',
-      highSchool: playerObj.highSchool?.trim() || '',
-      major: playerObj.major?.trim() || '',
-      pronunciation: playerObj.pronunciation?.trim() || '',
-      seasons: [selectedSeason === 'ALL' ? '2026-27' : selectedSeason],
-      aliases: buildNameAliases(cleanName),
+      seasons: Array.from(new Set([...(wrestlerObj.seasons || []), selectedSeason])),
+      seasonMeta,
+      aliases: mergedAliases,
       active: true
     };
-    setRoster((prev) => [...prev, newEntry]);
-    await persistDocToFirestore(
-      GOLF_COLLECTIONS.roster,
-      newEntry.id,
-      newEntry,
-      `Added ${newEntry.name}`
-    );
+
+    setRoster((prev) => {
+      const exists = prev.some((p) => p.id === id);
+      return exists ? prev.map((p) => (p.id === id ? payload : p)) : [...prev, payload];
+    });
+
+    await persistDocToFirestore(GOLF_COLLECTIONS.roster, id, payload, payload.name);
   };
 
-  // --- BULK ROSTER IMPORTER (Tab-separated / CSV from Google Sheets or SIDEARM) ---
-  const handleBulkImportRoster = async (parsedRows, targetSeason) => {
-    if (!parsedRows || parsedRows.length === 0) return;
-    const seasonTag = targetSeason || (selectedSeason === 'ALL' ? '2026-27' : selectedSeason);
+  const commitParsedRosterRows = async (stagedRows) => {
+    if (!stagedRows || !stagedRows.length) return;
+    const nextRoster = [...roster];
+    const toSave = [];
 
-    const updatedRoster = [...roster];
-    const toPersist = [];
-    let addedCount = 0;
-    let updatedCount = 0;
+    for (const row of stagedRows) {
+      const cleanName = String(row.name || '').trim().replace(/\s+/g, ' ');
+      if (!cleanName) continue;
 
-    parsedRows.forEach((row, idx) => {
-      const cleanName = (row.name || '').trim().replace(/\s+/g, ' ');
-      if (!cleanName) return;
+      const existingIdx = row.linkToAthleteId
+        ? nextRoster.findIndex((p) => p.id === row.linkToAthleteId)
+        : nextRoster.findIndex(
+            (p) =>
+              p.gender === gender &&
+              normalizePersonKey(p.name) === normalizePersonKey(cleanName)
+          );
 
-      // Match existing athlete in same gender by canonical name or alias
-      const existingIndex = updatedRoster.findIndex(
-        (p) =>
-          p.gender === gender &&
-          (p.name.toLowerCase() === cleanName.toLowerCase() ||
-            (p.aliases || []).some((al) => al.toLowerCase() === cleanName.toLowerCase()))
-      );
-
-      if (existingIndex >= 0) {
-        const existing = updatedRoster[existingIndex];
-        const mergedSeasons = Array.from(new Set([...(existing.seasons || []), seasonTag]));
-        const mergedRecord = {
+      if (existingIdx >= 0) {
+        const existing = nextRoster[existingIdx];
+        const updated = {
           ...existing,
-          classYear: row.classYear || existing.classYear,
-          hometown: row.hometown || existing.hometown,
-          highSchool: row.highSchool || existing.highSchool,
-          major: row.major || existing.major,
-          pronunciation: row.pronunciation || existing.pronunciation,
-          seasons: mergedSeasons,
+          classYear: row.classYear || existing.classYear || 'Fr.',
+          hometown: row.hometown || existing.hometown || '',
+          highSchool: row.highSchool || existing.highSchool || '',
+          major: row.major || existing.major || '',
+          pronunciation: row.pronunciation || existing.pronunciation || '',
+          seasons: Array.from(new Set([...(existing.seasons || []), selectedSeason])),
+          seasonMeta: {
+            ...(existing.seasonMeta || {}),
+            [selectedSeason]: { classYear: row.classYear || existing.classYear || 'Fr.' }
+          },
+          aliases: Array.from(
+            new Set([
+              ...(existing.aliases || []),
+              ...generateAliases(existing.name),
+              ...generateAliases(cleanName)
+            ])
+          ),
           active: true
         };
-        updatedRoster[existingIndex] = mergedRecord;
-        toPersist.push(mergedRecord);
-        updatedCount += 1;
+        nextRoster[existingIdx] = updated;
+        toSave.push(updated);
       } else {
-        const newEntry = {
-          id: `plr-${gender.toLowerCase()}-${Date.now()}-${idx}`,
+        const id = slugifyId(`plr_${gender.toLowerCase()}`, `${cleanName}_${Date.now()}`);
+        const created = {
+          id,
           gender,
           name: cleanName,
           classYear: row.classYear || 'Fr.',
@@ -669,185 +849,360 @@ export default function App() {
           highSchool: row.highSchool || '',
           major: row.major || '',
           pronunciation: row.pronunciation || '',
-          seasons: [seasonTag],
-          aliases: buildNameAliases(cleanName),
+          seasons: [selectedSeason],
+          seasonMeta: {
+            [selectedSeason]: { classYear: row.classYear || 'Fr.' }
+          },
+          aliases: generateAliases(cleanName),
           active: true
         };
-        updatedRoster.push(newEntry);
-        toPersist.push(newEntry);
-        addedCount += 1;
+        nextRoster.push(created);
+        toSave.push(created);
       }
-    });
-
-    setRoster(updatedRoster);
-
-    if (!db) {
-      setStatusBanner(
-        `Bulk roster imported locally: ${addedCount} added, ${updatedCount} updated (Firestore offline).`
-      );
-      return;
     }
 
-    try {
-      await ensureSignedIn();
-      await withTimeout(
-        Promise.all(
-          toPersist.map((item) => setDoc(doc(db, GOLF_COLLECTIONS.roster, item.id), item))
-        ),
-        10000
+    setRoster(nextRoster);
+
+    if (db) {
+      try {
+        await ensureSignedIn();
+        await withTimeout(
+          Promise.all(
+            toSave.map((item) => setDoc(doc(db, GOLF_COLLECTIONS.roster, item.id), item))
+          ),
+          10000
+        );
+        setCloudStatus('synced');
+      } catch (err) {
+        setCloudStatus('error');
+        setCloudDetail(formatCloudError(err));
+      }
+    }
+    setStatusBanner(`Imported & linked ${toSave.length} golfers to ${selectedSeason}.`);
+  };
+
+  const carryOverReturningWrestlers = async (selectedIds, bumpClass) => {
+    const nextClass = { 'Fr.': 'So.', 'So.': 'Jr.', 'Jr.': 'Sr.', 'Sr.': 'Gr.', 'Gr.': 'Gr.' };
+    const idSet = new Set(selectedIds);
+    const updatedItems = [];
+
+    setRoster((prev) =>
+      prev.map((p) => {
+        if (!idSet.has(p.id)) return p;
+        const bumped = bumpClass ? nextClass[p.classYear] || p.classYear : p.classYear;
+        const nextItem = {
+          ...p,
+          classYear: bumped,
+          seasons: Array.from(new Set([...(p.seasons || []), selectedSeason])),
+          seasonMeta: {
+            ...(p.seasonMeta || {}),
+            [selectedSeason]: { classYear: bumped }
+          },
+          active: true
+        };
+        updatedItems.push(nextItem);
+        return nextItem;
+      })
+    );
+
+    if (db && updatedItems.length > 0) {
+      try {
+        await ensureSignedIn();
+        await withTimeout(
+          Promise.all(
+            updatedItems.map((item) => setDoc(doc(db, GOLF_COLLECTIONS.roster, item.id), item))
+          ),
+          10000
+        );
+        setCloudStatus('synced');
+      } catch (err) {
+        setCloudStatus('error');
+        setCloudDetail(formatCloudError(err));
+      }
+    }
+    setStatusBanner(`Carried over ${updatedItems.length} returning golfers to ${selectedSeason}.`);
+  };
+
+  const mergeDuplicateAthletes = async (primaryId, duplicateId) => {
+    const primary = roster.find((p) => p.id === primaryId);
+    const dup = roster.find((p) => p.id === duplicateId);
+    if (!primary || !dup || primary.id === dup.id) return;
+
+    const merged = {
+      ...primary,
+      hometown: primary.hometown || dup.hometown || '',
+      highSchool: primary.highSchool || dup.highSchool || '',
+      major: primary.major || dup.major || '',
+      pronunciation: primary.pronunciation || dup.pronunciation || '',
+      seasons: Array.from(new Set([...(primary.seasons || []), ...(dup.seasons || [])])),
+      seasonMeta: { ...(dup.seasonMeta || {}), ...(primary.seasonMeta || {}) },
+      aliases: Array.from(
+        new Set([...(primary.aliases || []), ...(dup.aliases || []), dup.name])
+      )
+    };
+
+    setRoster((prev) => prev.filter((p) => p.id !== dup.id).map((p) => (p.id === primary.id ? merged : p)));
+    setRounds((prev) =>
+      prev.map((r) => (r.playerId === dup.id ? { ...r, playerId: primary.id } : r))
+    );
+
+    if (db) {
+      try {
+        await ensureSignedIn();
+        await withTimeout(
+          Promise.all([
+            setDoc(doc(db, GOLF_COLLECTIONS.roster, merged.id), merged),
+            deleteDoc(doc(db, GOLF_COLLECTIONS.roster, dup.id))
+          ]),
+          8000
+        );
+        setCloudStatus('synced');
+      } catch (err) {
+        setCloudStatus('error');
+        setCloudDetail(formatCloudError(err));
+      }
+    }
+    setStatusBanner(`Merged "${dup.name}" into "${primary.name}".`);
+  };
+
+  const deleteRosterItem = async (id) => {
+    setRoster((prev) => prev.filter((p) => p.id !== id));
+    if (db) {
+      try {
+        await ensureSignedIn();
+        await withTimeout(deleteDoc(doc(db, GOLF_COLLECTIONS.roster, id)), 7000);
+        setCloudStatus('synced');
+      } catch (err) {
+        setCloudStatus('error');
+        setCloudDetail(formatCloudError(err));
+      }
+    }
+    setStatusBanner('Student-athlete removed from roster.');
+  };
+
+  const ensureSeriesForTournament = async (rawName, overrideSeriesId = null) => {
+    if (overrideSeriesId) {
+      const found = eventSeries.find((s) => s.id === overrideSeriesId);
+      if (found) {
+        const updatedSeries = {
+          ...found,
+          aliases: Array.from(new Set([...(found.aliases || []), rawName]))
+        };
+        setEventSeries((prev) => prev.map((s) => (s.id === found.id ? updatedSeries : s)));
+        await persistDocToFirestore(GOLF_COLLECTIONS.eventSeries, found.id, updatedSeries, '');
+        return found;
+      }
+    }
+
+    const resolved = resolveCanonicalEventSeries(rawName, genderSeries);
+    if (resolved.series) {
+      const updatedSeries = {
+        ...resolved.series,
+        aliases: Array.from(new Set([...(resolved.series.aliases || []), rawName]))
+      };
+      setEventSeries((prev) =>
+        prev.map((s) => (s.id === resolved.series.id ? updatedSeries : s))
       );
-      setCloudStatus('synced');
-      setCloudDetail(`Bulk wrote ${toPersist.length} roster records to ${GOLF_COLLECTIONS.roster}.`);
-      setStatusBanner(
-        `Bulk roster synced to Firestore: ${addedCount} added, ${updatedCount} updated for ${seasonTag}.`
+      await persistDocToFirestore(
+        GOLF_COLLECTIONS.eventSeries,
+        resolved.series.id,
+        updatedSeries,
+        ''
       );
-    } catch (err) {
-      const detail = formatCloudError(err);
-      setCloudStatus('error');
-      setCloudDetail(`Bulk roster write failed: ${detail}`);
-      setStatusBanner(
-        `Imported locally (${addedCount} added, ${updatedCount} updated), but Firestore sync failed: ${detail}`
-      );
+      return updatedSeries;
+    }
+
+    const newSeries = {
+      id: slugifyId(`series_${gender.toLowerCase()}`, resolved.canonicalTitle || rawName),
+      gender,
+      title: resolved.canonicalTitle || rawName,
+      aliases: [rawName]
+    };
+    setEventSeries((prev) => [...prev, newSeries]);
+    await persistDocToFirestore(GOLF_COLLECTIONS.eventSeries, newSeries.id, newSeries, '');
+    return newSeries;
+  };
+
+  const persistCompetitionItem = async (compObj, overrideSeriesId = null) => {
+    const cleanName = String(compObj.name || '').trim();
+    if (!cleanName) return;
+
+    const series = await ensureSeriesForTournament(cleanName, overrideSeriesId);
+    const id = compObj.id || slugifyId(`trn_${gender.toLowerCase()}`, `${selectedSeason}_${cleanName}_${Date.now()}`);
+    const payload = {
+      ...compObj,
+      id,
+      gender,
+      season: compObj.season || selectedSeason,
+      name: cleanName,
+      term: inferTermFromDate(compObj.startDate, compObj.term),
+      format: 'stroke',
+      canonicalEventId: series.id,
+      canonicalEventTitle: series.title
+    };
+
+    setTournaments((prev) => {
+      const exists = prev.some((t) => t.id === id);
+      return exists ? prev.map((t) => (t.id === id ? payload : t)) : [...prev, payload];
+    });
+
+    await persistDocToFirestore(GOLF_COLLECTIONS.tournaments, id, payload, payload.name);
+  };
+
+  const reorderSameDayCompetition = async (compId, direction) => {
+    const target = seasonComps.find((c) => c.id === compId);
+    if (!target) return;
+    const sameDay = seasonComps.filter((c) => (c.startDate || '') === (target.startDate || ''));
+    const idx = sameDay.findIndex((c) => c.id === compId);
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= sameDay.length) return;
+
+    const reordered = [...sameDay];
+    const [moved] = reordered.splice(idx, 1);
+    reordered.splice(swapIdx, 0, moved);
+
+    const updatedOrders = new Map();
+    reordered.forEach((item, orderIdx) => {
+      updatedOrders.set(item.id, { ...item, eventOrder: orderIdx + 1 });
+    });
+
+    setTournaments((prev) => prev.map((t) => updatedOrders.get(t.id) || t));
+
+    if (db) {
+      try {
+        await ensureSignedIn();
+        await withTimeout(
+          Promise.all(
+            Array.from(updatedOrders.values()).map((item) =>
+              setDoc(doc(db, GOLF_COLLECTIONS.tournaments, item.id), item)
+            )
+          ),
+          8000
+        );
+        setCloudStatus('synced');
+      } catch (err) {
+        setCloudStatus('error');
+        setCloudDetail(formatCloudError(err));
+      }
     }
   };
 
-  // --- BULK SCHEDULE IMPORTER (Tab-separated / CSV from Google Sheets) ---
-  const handleBulkImportSchedule = async (parsedRows, targetSeason) => {
-    if (!parsedRows || parsedRows.length === 0) return;
-    const seasonTag = targetSeason || (selectedSeason === 'ALL' ? '2026-27' : selectedSeason);
+  const commitBulkScheduleRows = async (stagedRows) => {
+    if (!stagedRows || !stagedRows.length) return;
+    const nextTournaments = [...tournaments];
+    const toSave = [];
 
-    const updatedTournaments = [...tournaments];
-    const toPersist = [];
-    let addedCount = 0;
-    let updatedCount = 0;
-
-    parsedRows.forEach((row, idx) => {
-      const cleanName = (row.name || '').trim().replace(/\s+/g, ' ');
-      if (!cleanName) return;
-
-      // Resolve course by name match if provided
-      const matchedCourse = row.courseName
-        ? courses.find((c) =>
-            c.name.toLowerCase().includes(row.courseName.trim().toLowerCase()) ||
-            row.courseName.trim().toLowerCase().includes(c.name.toLowerCase())
+    for (let i = 0; i < stagedRows.length; i++) {
+      const row = stagedRows[i];
+      const series = await ensureSeriesForTournament(row.name, row.linkToSeriesId || null);
+      const matchedCourse = row.venue
+        ? courses.find(
+            (c) =>
+              c.name.toLowerCase().includes(row.venue.toLowerCase()) ||
+              row.venue.toLowerCase().includes(c.name.toLowerCase())
           )
         : null;
 
-      // Match existing tournament by gender + season + name
-      const existingIndex = updatedTournaments.findIndex(
-        (t) =>
-          t.gender === gender &&
-          t.season === seasonTag &&
-          t.name.toLowerCase() === cleanName.toLowerCase()
+      const id = slugifyId(
+        `trn_${gender.toLowerCase()}`,
+        `${selectedSeason}_${row.name}_${Date.now()}_${i}`
       );
+      const created = {
+        id,
+        gender,
+        season: selectedSeason,
+        term: inferTermFromDate(row.startDate, row.term),
+        name: row.name,
+        startDate: row.startDate || '',
+        endDate: row.startDate || '',
+        locationType: row.locationType || 'neutral',
+        venue: row.venue || '',
+        courseId: matchedCourse?.id || courses[0]?.id || '',
+        isConference: Boolean(row.isConference),
+        isPostseason: Boolean(row.isPostseason),
+        format: 'stroke',
+        teamPlace: row.teamPlace || '',
+        totalTeams: Number(row.totalTeams) || 0,
+        canonicalEventId: series.id,
+        canonicalEventTitle: series.title
+      };
+      nextTournaments.push(created);
+      toSave.push(created);
+    }
 
-      if (existingIndex >= 0) {
-        const existing = updatedTournaments[existingIndex];
-        const merged = {
-          ...existing,
-          term: row.term || existing.term,
-          startDate: row.startDate || existing.startDate,
-          endDate: row.endDate || row.startDate || existing.endDate,
-          courseId: matchedCourse?.id || existing.courseId,
-          teamPlace: row.teamPlace || existing.teamPlace,
-          totalTeams: row.totalTeams ? Number(row.totalTeams) : existing.totalTeams
-        };
-        updatedTournaments[existingIndex] = merged;
-        toPersist.push(merged);
-        updatedCount += 1;
-      } else {
-        const newTrn = {
-          id: `trn-${gender.toLowerCase()}-${Date.now()}-${idx}`,
-          gender,
-          season: seasonTag,
-          term: row.term || 'FALL',
-          name: cleanName,
-          startDate: row.startDate || '',
-          endDate: row.endDate || row.startDate || '',
-          courseId: matchedCourse?.id || courses[0]?.id || '',
-          format: 'stroke',
-          teamPlace: row.teamPlace || '',
-          totalTeams: Number(row.totalTeams) || 0
-        };
-        updatedTournaments.push(newTrn);
-        toPersist.push(newTrn);
-        addedCount += 1;
+    setTournaments(nextTournaments);
+
+    if (db) {
+      try {
+        await ensureSignedIn();
+        await withTimeout(
+          Promise.all(
+            toSave.map((item) => setDoc(doc(db, GOLF_COLLECTIONS.tournaments, item.id), item))
+          ),
+          10000
+        );
+        setCloudStatus('synced');
+      } catch (err) {
+        setCloudStatus('error');
+        setCloudDetail(formatCloudError(err));
       }
-    });
-
-    setTournaments(updatedTournaments);
-
-    if (!db) {
-      setStatusBanner(
-        `Bulk schedule imported locally: ${addedCount} added, ${updatedCount} updated (Firestore offline).`
-      );
-      return;
     }
-
-    try {
-      await ensureSignedIn();
-      await withTimeout(
-        Promise.all(
-          toPersist.map((item) => setDoc(doc(db, GOLF_COLLECTIONS.tournaments, item.id), item))
-        ),
-        10000
-      );
-      setCloudStatus('synced');
-      setCloudDetail(
-        `Bulk wrote ${toPersist.length} tournament records to ${GOLF_COLLECTIONS.tournaments}.`
-      );
-      setStatusBanner(
-        `Bulk schedule synced to Firestore: ${addedCount} added, ${updatedCount} updated for ${seasonTag}.`
-      );
-    } catch (err) {
-      const detail = formatCloudError(err);
-      setCloudStatus('error');
-      setCloudDetail(`Bulk schedule write failed: ${detail}`);
-      setStatusBanner(
-        `Imported locally (${addedCount} added, ${updatedCount} updated), but Firestore sync failed: ${detail}`
-      );
-    }
+    setStatusBanner(`Imported ${toSave.length} tournaments into ${selectedSeason} schedule.`);
   };
 
-  const handleDeletePlayer = async (id) => {
-    setRoster((prev) => prev.filter((p) => p.id !== id));
-    setConfirmDeleteId(null);
+  const mergeCanonicalSeries = async (primaryId, duplicateId) => {
+    const primary = eventSeries.find((s) => s.id === primaryId);
+    const dup = eventSeries.find((s) => s.id === duplicateId);
+    if (!primary || !dup || primary.id === dup.id) return;
 
-    if (!db) {
-      setStatusBanner('Student-athlete removed locally (Firestore not initialized).');
-      return;
-    }
+    const merged = {
+      ...primary,
+      aliases: Array.from(new Set([...(primary.aliases || []), ...(dup.aliases || []), dup.title]))
+    };
 
-    try {
-      await ensureSignedIn();
-      await withTimeout(deleteDoc(doc(db, GOLF_COLLECTIONS.roster, id)), 7000);
-      setCloudStatus('synced');
-      setCloudDetail(`Deleted ${id} from ${GOLF_COLLECTIONS.roster}.`);
-      setStatusBanner('Student-athlete removed from roster and Firestore.');
-    } catch (err) {
-      const detail = formatCloudError(err);
-      setCloudStatus('error');
-      setCloudDetail(`Delete failed for ${id}: ${detail}`);
-      setStatusBanner(`Removed locally, but Firestore delete failed: ${detail}`);
+    setEventSeries((prev) =>
+      prev.filter((s) => s.id !== dup.id).map((s) => (s.id === primary.id ? merged : s))
+    );
+    setTournaments((prev) =>
+      prev.map((t) =>
+        t.canonicalEventId === dup.id
+          ? { ...t, canonicalEventId: primary.id, canonicalEventTitle: primary.title }
+          : t
+      )
+    );
+
+    if (db) {
+      try {
+        await ensureSignedIn();
+        await withTimeout(
+          Promise.all([
+            setDoc(doc(db, GOLF_COLLECTIONS.eventSeries, merged.id), merged),
+            deleteDoc(doc(db, GOLF_COLLECTIONS.eventSeries, dup.id))
+          ]),
+          8000
+        );
+        setCloudStatus('synced');
+      } catch (err) {
+        setCloudStatus('error');
+        setCloudDetail(formatCloudError(err));
+      }
     }
+    setStatusBanner(`Merged "${dup.title}" into "${primary.title}".`);
   };
 
-  const handleDeleteTournament = async (id) => {
+  const deleteCompetitionItem = async (id) => {
     setTournaments((prev) => prev.filter((t) => t.id !== id));
-    if (!db) {
-      setStatusBanner('Tournament removed locally.');
-      return;
+    if (db) {
+      try {
+        await ensureSignedIn();
+        await withTimeout(deleteDoc(doc(db, GOLF_COLLECTIONS.tournaments, id)), 7000);
+        setCloudStatus('synced');
+      } catch (err) {
+        setCloudStatus('error');
+        setCloudDetail(formatCloudError(err));
+      }
     }
-    try {
-      await ensureSignedIn();
-      await withTimeout(deleteDoc(doc(db, GOLF_COLLECTIONS.tournaments, id)), 7000);
-      setCloudStatus('synced');
-      setStatusBanner('Tournament removed from schedule and Firestore.');
-    } catch (err) {
-      const detail = formatCloudError(err);
-      setCloudStatus('error');
-      setStatusBanner(`Removed locally, but Firestore delete failed: ${detail}`);
-    }
+    setStatusBanner('Tournament removed from schedule.');
   };
 
   const handleAddCourse = async (courseObj) => {
@@ -870,30 +1225,6 @@ export default function App() {
     );
   };
 
-  const handleAddTournament = async (trnObj) => {
-    if (!trnObj.name.trim()) return;
-    const newTrn = {
-      id: `trn-${gender.toLowerCase()}-${Date.now()}`,
-      gender,
-      season: trnObj.season || '2026-27',
-      term: trnObj.term || 'FALL',
-      name: trnObj.name.trim(),
-      startDate: trnObj.startDate || '2026-09-15',
-      endDate: trnObj.endDate || trnObj.startDate || '2026-09-15',
-      courseId: trnObj.courseId || courses[0]?.id || '',
-      format: 'stroke',
-      teamPlace: trnObj.teamPlace || '',
-      totalTeams: Number(trnObj.totalTeams) || 0
-    };
-    setTournaments((prev) => [...prev, newTrn]);
-    await persistDocToFirestore(
-      GOLF_COLLECTIONS.tournaments,
-      newTrn.id,
-      newTrn,
-      `Added ${newTrn.name}`
-    );
-  };
-
   const handleAddSingleRound = async (roundObj) => {
     const trn = tournaments.find((t) => t.id === roundObj.tournamentId);
     const crs = courses.find((c) => c.id === trn?.courseId);
@@ -902,7 +1233,7 @@ export default function App() {
     const entry = {
       id: `rd-${gender.toLowerCase()}-${Date.now()}`,
       gender,
-      season: trn?.season || (selectedSeason === 'ALL' ? '2026-27' : selectedSeason),
+      season: trn?.season || selectedSeason,
       term: trn?.term || 'FALL',
       tournamentId: roundObj.tournamentId,
       playerId: roundObj.playerId,
@@ -956,7 +1287,7 @@ export default function App() {
             className="flex items-center gap-3 cursor-pointer group"
           >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-amber-500 flex items-center justify-center shadow-lg shadow-emerald-950/50">
-              <Flag className="w-5 h-5 text-white" />
+              {renderLucideIcon(Flag, 'w-5 h-5 text-white')}
             </div>
             <div>
               <h1 className="text-sm sm:text-base font-extrabold tracking-tight leading-tight group-hover:text-amber-300 transition flex items-center gap-2">
@@ -1009,7 +1340,7 @@ export default function App() {
             {/* Global Golfer Quick Search */}
             <div className="relative hidden md:block w-52">
               <span className="pointer-events-none absolute left-2.5 top-2 text-emerald-300/70">
-                <Search className="h-3.5 w-3.5" />
+                {renderLucideIcon(Search, 'h-3.5 w-3.5')}
               </span>
               <input
                 type="text"
@@ -1064,11 +1395,11 @@ export default function App() {
               }`}
             >
               {cloudStatus === 'synced' ? (
-                <Cloud className="w-4 h-4 text-emerald-400 shrink-0" />
+                renderLucideIcon(Cloud, 'w-4 h-4 text-emerald-400 shrink-0')
               ) : cloudStatus === 'syncing' ? (
-                <RefreshCw className="w-4 h-4 animate-spin text-amber-400 shrink-0" />
+                renderLucideIcon(RefreshCw, 'w-4 h-4 animate-spin text-amber-400 shrink-0')
               ) : (
-                <CloudOff className="w-4 h-4 text-rose-400 shrink-0" />
+                renderLucideIcon(CloudOff, 'w-4 h-4 text-rose-400 shrink-0')
               )}
               <span className="leading-tight">
                 <span className="block text-xs font-bold">{cloudBadgeLabel}</span>
@@ -1085,7 +1416,7 @@ export default function App() {
                 onClick={() => setActivePillar('home')}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-emerald-900 hover:bg-emerald-800 text-emerald-100 border border-emerald-700 transition cursor-pointer"
               >
-                <Home className="w-4 h-4 text-amber-400" />
+                {renderLucideIcon(Home, 'w-4 h-4 text-amber-400')}
                 <span>Command Hub</span>
               </button>
             )}
@@ -1129,7 +1460,6 @@ export default function App() {
                 }
               ].map((nav) => {
                 const active = activePillar === nav.id;
-                const IconComponent = nav.icon;
                 return (
                   <button
                     key={nav.id}
@@ -1141,7 +1471,7 @@ export default function App() {
                         : 'text-emerald-200/80 hover:text-white hover:bg-emerald-900/70'
                     }`}
                   >
-                    <IconComponent className="w-3.5 h-3.5" />
+                    {renderLucideIcon(nav.icon, 'w-3.5 h-3.5')}
                     <span>{nav.label}</span>
                   </button>
                 );
@@ -1156,7 +1486,7 @@ export default function App() {
         <div className="bg-amber-50 border-b border-amber-200">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center justify-between text-xs font-medium text-amber-950">
             <span className="inline-flex items-center gap-1.5">
-              <CheckCircle2 className="h-4 w-4 text-amber-700" />
+              {renderLucideIcon(CheckCircle2, 'h-4 w-4 text-amber-700')}
               {statusBanner}
             </span>
             <button
@@ -1164,7 +1494,7 @@ export default function App() {
               onClick={() => setStatusBanner('')}
               className="text-amber-800 hover:text-amber-950 p-0.5 cursor-pointer"
             >
-              <X className="h-3.5 w-3.5" />
+              {renderLucideIcon(X, 'h-3.5 w-3.5')}
             </button>
           </div>
         </div>
@@ -1193,7 +1523,7 @@ export default function App() {
                 onClick={() => setInspectedAthlete(null)}
                 className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
               >
-                <X className="h-4 w-4" />
+                {renderLucideIcon(X, 'h-4 w-4')}
               </button>
             </div>
             <div className="text-xs space-y-1.5 text-slate-700">
@@ -1249,26 +1579,27 @@ export default function App() {
             seasons={seasons}
             selectedSeason={selectedSeason}
             setSelectedSeason={setSelectedSeason}
-            termFilter={termFilter}
-            setTermFilter={setTermFilter}
-            masterSection={masterSection}
-            setMasterSection={setMasterSection}
             seasonRoster={seasonRoster}
             genderRoster={genderRoster}
-            courses={courses}
             seasonComps={seasonComps}
-            confirmDeleteId={confirmDeleteId}
-            setConfirmDeleteId={setConfirmDeleteId}
-            onAddSeason={handleAddSeason}
-            onCarryOverReturners={handleCarryOverReturners}
-            onAddPlayer={handleAddPlayer}
-            onUpdatePlayer={handleUpdatePlayer}
-            onBulkImportRoster={handleBulkImportRoster}
-            onDeletePlayer={handleDeletePlayer}
+            genderCompetitions={genderCompetitions}
+            genderSeries={genderSeries}
+            courses={courses}
+            masterSection={masterSection}
+            setMasterSection={setMasterSection}
+            onSaveWrestler={persistRosterItem}
+            onCommitBulkRoster={commitParsedRosterRows}
+            onCarryOverReturners={carryOverReturningWrestlers}
+            onMergeAthletes={mergeDuplicateAthletes}
+            onDeleteWrestler={deleteRosterItem}
+            onSaveComp={persistCompetitionItem}
+            onReorderComp={reorderSameDayCompetition}
+            onCommitBulkSchedule={commitBulkScheduleRows}
+            onMergeSeries={mergeCanonicalSeries}
+            onDeleteComp={deleteCompetitionItem}
             onAddCourse={handleAddCourse}
-            onAddTournament={handleAddTournament}
-            onDeleteTournament={handleDeleteTournament}
-            onBulkImportSchedule={handleBulkImportSchedule}
+            onSaveSeason={persistSeasonItem}
+            onNotify={setStatusBanner}
           />
         ) : activePillar === 'ingest' ? (
           <TournamentIngestionSection
@@ -1321,7 +1652,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 font-bold text-emerald-900 hover:text-emerald-700 transition"
             >
               <span>All Sport Command Hubs (bulletscheduling.online)</span>
-              <ExternalLink className="h-3.5 w-3.5" />
+              {renderLucideIcon(ExternalLink, 'h-3.5 w-3.5')}
             </a>
           </div>
         </footer>
@@ -1331,7 +1662,7 @@ export default function App() {
 }
 
 // ============================================================================
-// 4. FIVE-PILLAR COMMAND HUB LANDING PAGE (MATCHING WRESTLING ARCHITECTURE)
+// 4. FIVE-PILLAR COMMAND HUB LANDING PAGE
 // ============================================================================
 function FivePillarLandingPage({
   gender,
@@ -1346,27 +1677,25 @@ function FivePillarLandingPage({
   golfStats,
   onOpenPillar
 }) {
-  const programLabel = gender === 'M' ? "Men's Golf" : "Women's Golf";
-
   const pillars = [
     {
       id: 'master',
       step: 'PILLAR 1',
       title: 'Master Data & Schedule',
-      subtitle: '8-Field Roster, Course Par/Yardage Registry & Tournaments',
+      subtitle: '7-Field Roster, Courses & Canonical Tournaments',
       description:
-        'Manage Name, Class, Hometown, High School, Major, and Pronunciation, plus shared Course Tee-Set Par/Yardage profiles and seasonal schedules.',
+        'Manage Name, Class, Height, Hometown, High School, Major, and Pronunciation, plus tab-separated Sheets imports, courses, and tournament series.',
       icon: Database,
-      metric: `${seasonRoster.length} Golfers • ${seasonComps.length} Events`,
+      metric: `${seasonRoster.length} Golfers • ${seasonComps.length} Tournaments`,
       actionLabel: 'Open Master Data'
     },
     {
       id: 'ingest',
       step: 'PILLAR 2',
       title: 'Tournament & Round Ingestion',
-      subtitle: 'SIDEARM / Golfstat / Clippd Scoreboard & Count 4-of-5 Parser',
+      subtitle: 'Scoreboard Paste, XML & Count 4-of-5 Lineup Parser',
       description:
-        'Import multi-round tournament scoreboards, tag Team Lineup (Count 4-of-5) vs. Individual rounds, and record par-relative scoring.',
+        'Paste Clippd/Golfstat scoreboards or SIDEARM XML files with automatic Team vs. Individual tagging and par-relative scoring.',
       icon: Upload,
       metric: `${seasonRounds.length} Rounds Ingested`,
       actionLabel: 'Open Tournament Ingestion'
@@ -1375,33 +1704,33 @@ function FivePillarLandingPage({
       id: 'boxscores',
       step: 'PILLAR 3',
       title: 'Event Scorecards & Recaps',
-      subtitle: 'Round-by-Round Leaderboards & Sidearm Box Scores',
+      subtitle: 'Round-by-Round Tournament Leaderboards & Sidearm HTML',
       description:
-        'Review individual and team round-by-round tournament scorecards, dropped 5th-player scores, and recap callouts for gettysburgsports.com.',
+        'View and export round-by-round team and individual tournament scorecards with counted scores and to-par totals for gettysburgsports.com.',
       icon: ClipboardList,
-      metric: `${seasonComps.length} Tournaments Logged`,
+      metric: `${seasonComps.length} Tournaments • ${golfStats.parOrBetterCount} Par-or-Better Rds`,
       actionLabel: 'Open Event Scorecards'
     },
     {
       id: 'stats',
       step: 'PILLAR 4',
       title: 'Season & Career Compiler',
-      subtitle: 'Scoring Averages, Par-or-Better Rounds & InDesign Export',
+      subtitle: 'Scoring Averages, Low Rounds & InDesign Tab Exports',
       description:
-        'Compile one-step season and career statistical tables with par-or-better counts, low rounds, and tab-delimited Adobe InDesign exports.',
+        'Compile one-step season and career statistical tables with Fall/Spring splits and plain-text tab-delimited InDesign exports.',
       icon: Layers,
-      metric: `${golfStats.parOrBetterCount} Par-or-Better Rds`,
+      metric: `Avg: ${golfStats.scoringAvg} • Low: ${golfStats.lowRound ? golfStats.lowRound.strokes : '—'}`,
       actionLabel: 'Open Season & Career Stats'
     },
     {
       id: 'records',
       step: 'PILLAR 5',
-      title: 'Record Book & Round History',
-      subtitle: 'All-Time Low 18/36/54-Hole Leaderboards & Team Lows',
+      title: 'Record Book & Leaderboards',
+      subtitle: 'All-Time Top-10 Individual & Team Scoring Lists',
       description:
-        `Explore all-time ${programLabel} individual low rounds, team round records, and career scoring average leaderboards.`,
+        'Explore separate Men’s and Women’s all-time low 18/36/54-hole rounds, team low rounds, and single-season/career scoring average records.',
       icon: BookOpen,
-      metric: '18-Hole • Team Lows • Career Avg',
+      metric: `${gender === 'M' ? "Men's" : "Women's"} All-Time Top-10`,
       actionLabel: 'Open Record Book'
     }
   ];
@@ -1410,10 +1739,10 @@ function FivePillarLandingPage({
     <div className="space-y-6">
       {/* SEASON SNAPSHOT BAR */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-5 sm:gap-6">
+        <div className="flex flex-wrap items-center gap-6">
           <div>
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Active {programLabel} Season
+              Active {gender === 'M' ? "Men's" : "Women's"} Season
             </div>
             <div className="mt-1 flex items-center gap-2">
               <select
@@ -1427,11 +1756,9 @@ function FivePillarLandingPage({
                     {s.label} Season
                   </option>
                 ))}
-                <option value="ALL">All Seasons</option>
               </select>
 
-              {/* Fall / Spring Split Pills */}
-              <div className="flex rounded-md border border-slate-300 overflow-hidden text-xs font-bold">
+              <div className="flex items-center rounded-md border border-slate-300 overflow-hidden text-xs font-bold">
                 {['ALL', 'FALL', 'SPRING'].map((t) => (
                   <button
                     key={t}
@@ -1498,7 +1825,7 @@ function FivePillarLandingPage({
             <div className="text-xl font-black text-slate-900">
               {seasonRoster.length}{' '}
               <span className="text-xs font-semibold text-slate-500">
-                ({seasonComps.length} events)
+                ({seasonComps.length} Events)
               </span>
             </div>
           </div>
@@ -1510,7 +1837,7 @@ function FivePillarLandingPage({
             onClick={() => onOpenPillar('master', 'roster')}
             className="inline-flex items-center gap-1.5 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-bold px-3.5 py-2 rounded-md transition cursor-pointer"
           >
-            <Users className="h-3.5 w-3.5" />
+            {renderLucideIcon(Users, 'h-3.5 w-3.5')}
             Manage Roster
           </button>
           <button
@@ -1518,7 +1845,7 @@ function FivePillarLandingPage({
             onClick={() => onOpenPillar('ingest')}
             className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-3.5 py-2 rounded-md transition cursor-pointer"
           >
-            <Upload className="h-3.5 w-3.5" />
+            {renderLucideIcon(Upload, 'h-3.5 w-3.5')}
             Ingest Rounds
           </button>
         </div>
@@ -1526,128 +1853,133 @@ function FivePillarLandingPage({
 
       {/* 5-PILLAR CARD GRID */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {pillars.map((p) => {
-          const IconComponent = p.icon;
-          return (
-            <div
-              key={p.id}
-              onClick={() => onOpenPillar(p.id)}
-              className="bg-white rounded-xl border border-slate-200 hover:border-emerald-800 shadow-sm hover:shadow-md transition cursor-pointer flex flex-col justify-between overflow-hidden group"
-            >
-              <div>
-                <div
-                  style={{ backgroundColor: '#0B2E1E' }}
-                  className="text-white px-5 py-3.5 border-b-2 border-amber-500 flex items-center justify-between"
-                >
-                  <span className="text-[11px] font-extrabold tracking-wider text-amber-300">
-                    {p.step}
-                  </span>
-                  <span className="text-[10px] font-bold uppercase text-emerald-200/80">
-                    {programLabel}
-                  </span>
-                </div>
-
-                <div className="p-5 space-y-2">
-                  <div className="flex items-center gap-2.5">
-                    <div className="h-9 w-9 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-center shrink-0">
-                      <IconComponent className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <h2 className="text-base font-extrabold text-slate-900 group-hover:text-emerald-900 transition">
-                        {p.title}
-                      </h2>
-                      <p className="text-xs font-semibold text-slate-500">{p.subtitle}</p>
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-slate-600 leading-relaxed pt-1">{p.description}</p>
-                </div>
-              </div>
-
-              <div className="px-5 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-600">{p.metric}</span>
-                <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-900 group-hover:translate-x-0.5 transition">
-                  {p.actionLabel}
-                  <ArrowRight className="h-3.5 w-3.5" />
+        {pillars.map((p) => (
+          <div
+            key={p.id}
+            onClick={() => onOpenPillar(p.id)}
+            className="bg-white rounded-xl border border-slate-200 hover:border-emerald-800 shadow-sm hover:shadow-md transition cursor-pointer flex flex-col justify-between overflow-hidden group"
+          >
+            <div>
+              <div
+                style={{ backgroundColor: '#0B2E1E' }}
+                className="text-white px-5 py-3.5 border-b-2 border-amber-500 flex items-center justify-between"
+              >
+                <span className="text-[11px] font-extrabold tracking-wider text-amber-300">
+                  {p.step}
+                </span>
+                <span className="text-[10px] font-bold uppercase text-emerald-200/80">
+                  {gender === 'M' ? "Men's Golf" : "Women's Golf"}
                 </span>
               </div>
+
+              <div className="p-5 space-y-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-9 w-9 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-center shrink-0">
+                    {renderLucideIcon(p.icon, 'h-5 w-5')}
+                  </div>
+                  <div>
+                    <h2 className="text-base font-extrabold text-slate-900 group-hover:text-emerald-900 transition">
+                      {p.title}
+                    </h2>
+                    <p className="text-xs font-semibold text-slate-500">{p.subtitle}</p>
+                  </div>
+                </div>
+
+                <p className="text-xs text-slate-600 leading-relaxed pt-1">{p.description}</p>
+              </div>
             </div>
-          );
-        })}
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-600">{p.metric}</span>
+              <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-900 group-hover:translate-x-0.5 transition">
+                {p.actionLabel}
+                {renderLucideIcon(ArrowRight, 'h-3.5 w-3.5')}
+              </span>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );
 }
 
 // ============================================================================
-// 5. PILLAR 1: MASTER DATA (ROSTER, COURSES & TOURNAMENT SCHEDULE)
+// 5. PILLAR 1: MASTER DATA & SCHEDULE SECTION (1-FOR-1 WRESTLING LAYOUT)
 // ============================================================================
 function MasterDataSection({
   gender,
   seasons,
   selectedSeason,
   setSelectedSeason,
-  termFilter,
-  setTermFilter,
-  masterSection,
-  setMasterSection,
   seasonRoster,
   genderRoster,
-  courses,
   seasonComps,
-  confirmDeleteId,
-  setConfirmDeleteId,
-  onAddSeason,
+  genderCompetitions,
+  genderSeries,
+  courses,
+  masterSection,
+  setMasterSection,
+  onSaveWrestler,
+  onCommitBulkRoster,
   onCarryOverReturners,
-  onAddPlayer,
-  onUpdatePlayer,
-  onBulkImportRoster,
-  onDeletePlayer,
+  onMergeAthletes,
+  onDeleteWrestler,
+  onSaveComp,
+  onReorderComp,
+  onCommitBulkSchedule,
+  onMergeSeries,
+  onDeleteComp,
   onAddCourse,
-  onAddTournament,
-  onDeleteTournament,
-  onBulkImportSchedule
+  onSaveSeason,
+  onNotify
 }) {
-  const activeSeasonLabel =
-    selectedSeason === 'ALL' ? 'All Seasons' : `${selectedSeason} Season`;
-  const [newSeasonInput, setNewSeasonInput] = useState('');
-  const [showNewSeason, setShowNewSeason] = useState(false);
-  const [editingPlayerId, setEditingPlayerId] = useState(null);
-  const [editDraft, setEditDraft] = useState(null);
+  // 7-field individual golfer form state (matches Wrestling's 8-field form minus Weight)
+  const [name, setName] = useState('');
+  const [classYear, setClassYear] = useState('Fr.');
+  const [height, setHeight] = useState('');
+  const [hometown, setHometown] = useState('');
+  const [highSchool, setHighSchool] = useState('');
+  const [major, setMajor] = useState('');
+  const [pronunciation, setPronunciation] = useState('');
+  const [aliasesInput, setAliasesInput] = useState('');
+  const [overrideLinkId, setOverrideLinkId] = useState('');
 
-  const [playerForm, setPlayerForm] = useState({
-    name: '',
-    classYear: 'Fr.',
-    hometown: '',
-    highSchool: '',
-    major: '',
-    pronunciation: ''
-  });
+  const [bulkLines, setBulkLines] = useState('');
+  const [pendingPasteQueue, setPendingPasteQueue] = useState(null);
+  const [rosterSearch, setRosterSearch] = useState('');
 
-  // --- BULK ROSTER IMPORTER STATE ---
-  const [showBulkRoster, setShowBulkRoster] = useState(false);
-  const [bulkRosterText, setBulkRosterText] = useState('');
-  const [bulkRosterSeason, setBulkRosterSeason] = useState(
-    selectedSeason === 'ALL' ? '2026-27' : selectedSeason
-  );
-  const [bulkRosterPreview, setBulkRosterPreview] = useState([]);
+  // Carry-Over & Merge Athlete Modals
+  const [showCarryOverModal, setShowCarryOverModal] = useState(false);
+  const [carryOverSourceSeason, setCarryOverSourceSeason] = useState('');
+  const [carryOverSelectedIds, setCarryOverSelectedIds] = useState([]);
+  const [carryOverBumpClass, setCarryOverBumpClass] = useState(true);
 
-  // --- BULK SCHEDULE IMPORTER STATE ---
-  const [showBulkSchedule, setShowBulkSchedule] = useState(false);
-  const [bulkScheduleText, setBulkScheduleText] = useState('');
-  const [bulkScheduleSeason, setBulkScheduleSeason] = useState(
-    selectedSeason === 'ALL' ? '2026-27' : selectedSeason
-  );
-  const [bulkSchedulePreview, setBulkSchedulePreview] = useState([]);
+  const [showMergeModal, setShowMergeModal] = useState(false);
+  const [mergePrimaryId, setMergePrimaryId] = useState('');
+  const [mergeDuplicateId, setMergeDuplicateId] = useState('');
 
-  useEffect(() => {
-    if (selectedSeason !== 'ALL') {
-      setBulkRosterSeason(selectedSeason);
-      setBulkScheduleSeason(selectedSeason);
-      setTrnForm((prev) => ({ ...prev, season: selectedSeason }));
-    }
-  }, [selectedSeason]);
+  // Schedule form state (All events assumed Tournament)
+  const [editingCompId, setEditingCompId] = useState('');
+  const [compDate, setCompDate] = useState('');
+  const [compName, setCompName] = useState('');
+  const [term, setTerm] = useState('FALL');
+  const [locationType, setLocationType] = useState('neutral');
+  const [venue, setVenue] = useState('');
+  const [courseId, setCourseId] = useState(courses[0]?.id || '');
+  const [isConference, setIsConference] = useState(false);
+  const [isPostseason, setIsPostseason] = useState(false);
+  const [overrideSeriesId, setOverrideSeriesId] = useState('');
 
+  // Bulk Schedule Paste state
+  const [bulkScheduleLines, setBulkScheduleLines] = useState('');
+  const [pendingScheduleQueue, setPendingScheduleQueue] = useState(null);
+
+  // Merge Event Series modal state
+  const [showSeriesMergeModal, setShowSeriesMergeModal] = useState(false);
+  const [seriesPrimaryId, setSeriesPrimaryId] = useState('');
+  const [seriesDuplicateId, setSeriesDuplicateId] = useState('');
+
+  // Course Registry form state
   const [courseForm, setCourseForm] = useState({
     name: '',
     city: '',
@@ -1657,700 +1989,1148 @@ function MasterDataSection({
     womenYardage: ''
   });
 
-  const [trnForm, setTrnForm] = useState({
-    name: '',
-    season: selectedSeason === 'ALL' ? '2026-27' : selectedSeason,
-    term: 'FALL',
-    startDate: '',
-    courseId: courses[0]?.id || '',
-    teamPlace: '',
-    totalTeams: ''
-  });
+  // Season form state
+  const [newSeasonId, setNewSeasonId] = useState('');
 
-  // Helper: split line by tab first (Google Sheets copy-paste), falling back to CSV
-  const splitDelimitedLine = (line) => {
-    if (line.includes('\t')) {
-      return line.split('\t').map((c) => c.trim().replace(/^"|"$/g, ''));
-    }
-    return line.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/).map((c) => c.trim().replace(/^"|"$/g, ''));
-  };
+  const singleMatchPreview = useMemo(() => {
+    if (!name.trim()) return null;
+    return resolveAthleteIdentity(name, genderRoster);
+  }, [name, genderRoster]);
 
-  // Parse pasted Roster lines (Name | Class | Hometown | High School | Major | Pronunciation)
-  const parseRosterPaste = (rawText) => {
-    const lines = rawText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length === 0) {
-      setBulkRosterPreview([]);
-      return;
-    }
+  const singleSeriesPreview = useMemo(() => {
+    if (!compName.trim()) return null;
+    return resolveCanonicalEventSeries(compName, genderSeries);
+  }, [compName, genderSeries]);
 
-    const firstCols = splitDelimitedLine(lines[0]).map((c) => c.toLowerCase());
-    const hasHeader =
-      firstCols.some((c) => c === 'name' || c === 'player' || c === 'student-athlete') ||
-      firstCols.some((c) => c.includes('hometown') || c.includes('class'));
-
-    let colIdx = { name: 0, classYear: 1, hometown: 2, highSchool: 3, major: 4, pronunciation: 5 };
-    const dataLines = hasHeader ? lines.slice(1) : lines;
-
-    if (hasHeader) {
-      const findCol = (keys) => firstCols.findIndex((h) => keys.some((k) => h.includes(k)));
-      const nIdx = findCol(['name', 'player', 'athlete']);
-      const cIdx = findCol(['cl', 'class', 'yr', 'year']);
-      const hIdx = findCol(['hometown', 'home']);
-      const hsIdx = findCol(['high school', 'school', 'hs']);
-      const mIdx = findCol(['major']);
-      const pIdx = findCol(['pronun']);
-      colIdx = {
-        name: nIdx >= 0 ? nIdx : 0,
-        classYear: cIdx >= 0 ? cIdx : 1,
-        hometown: hIdx >= 0 ? hIdx : 2,
-        highSchool: hsIdx >= 0 ? hsIdx : 3,
-        major: mIdx >= 0 ? mIdx : 4,
-        pronunciation: pIdx >= 0 ? pIdx : 5
-      };
-    }
-
-    const parsed = dataLines
-      .map((line) => {
-        const cols = splitDelimitedLine(line);
-        const name = (cols[colIdx.name] || '').trim();
-        if (!name) return null;
-        return {
-          name,
-          classYear: (cols[colIdx.classYear] || 'Fr.').trim() || 'Fr.',
-          hometown: (cols[colIdx.hometown] || '').trim(),
-          highSchool: (cols[colIdx.highSchool] || '').trim(),
-          major: (cols[colIdx.major] || '').trim(),
-          pronunciation: (cols[colIdx.pronunciation] || '').trim()
-        };
-      })
-      .filter(Boolean);
-
-    setBulkRosterPreview(parsed);
-  };
-
-  // Normalize flexible date inputs ("9/12/2026" or "2026-09-12") to YYYY-MM-DD and infer FALL/SPRING
-  const normalizeScheduleDateAndTerm = (rawDate = '', rawTerm = '') => {
-    let isoDate = '';
-    const trimmed = rawDate.trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-      isoDate = trimmed;
-    } else if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(trimmed)) {
-      const [m, d, yRaw] = trimmed.split('/');
-      const year = yRaw.length === 2 ? `20${yRaw}` : yRaw;
-      isoDate = `${year}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
-    }
-
-    let term = rawTerm.trim().toUpperCase();
-    if (term !== 'FALL' && term !== 'SPRING') {
-      if (isoDate) {
-        const month = Number(isoDate.split('-')[1]);
-        term = month >= 7 && month <= 12 ? 'FALL' : 'SPRING';
-      } else {
-        term = 'FALL';
+  const seriesUsageCounts = useMemo(() => {
+    const counts = {};
+    for (const c of genderCompetitions) {
+      if (c.canonicalEventId) {
+        counts[c.canonicalEventId] = (counts[c.canonicalEventId] || 0) + 1;
       }
     }
+    return counts;
+  }, [genderCompetitions]);
 
-    return { isoDate, term };
-  };
+  const filteredRoster = useMemo(() => {
+    const q = rosterSearch.trim().toLowerCase();
+    if (!q) return seasonRoster;
+    return seasonRoster.filter(
+      (w) =>
+        String(w.name || '').toLowerCase().includes(q) ||
+        String(w.hometown || '').toLowerCase().includes(q) ||
+        String(w.highSchool || '').toLowerCase().includes(q) ||
+        String(w.major || '').toLowerCase().includes(q)
+    );
+  }, [seasonRoster, rosterSearch]);
 
-  // Parse pasted Schedule lines (Date | Tournament Name | Course | Term | Finish | Teams)
-  const parseSchedulePaste = (rawText) => {
-    const lines = rawText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
+  const availableCarryOverWrestlers = useMemo(() => {
+    const src =
+      carryOverSourceSeason ||
+      seasons.find((s) => s.seasonId !== selectedSeason)?.seasonId ||
+      '';
+    if (!src) return [];
+    return genderRoster
+      .filter(
+        (w) =>
+          Array.isArray(w.seasons) &&
+          w.seasons.includes(src) &&
+          !(w.seasons || []).includes(selectedSeason)
+      )
+      .sort((a, b) => getSortLastName(a.name).localeCompare(getSortLastName(b.name)));
+  }, [genderRoster, seasons, selectedSeason, carryOverSourceSeason]);
+
+  function openCarryOverDialog() {
+    const defaultSrc = seasons.find((s) => s.seasonId !== selectedSeason)?.seasonId || '';
+    setCarryOverSourceSeason(defaultSrc);
+    const eligible = genderRoster
+      .filter(
+        (w) =>
+          Array.isArray(w.seasons) &&
+          w.seasons.includes(defaultSrc) &&
+          !(w.seasons || []).includes(selectedSeason)
+      )
+      .map((w) => w.id);
+    setCarryOverSelectedIds(eligible);
+    setShowCarryOverModal(true);
+  }
+
+  function loadWrestlerIntoForm(w) {
+    setName(w.name || '');
+    setClassYear(w.displayClassYear || w.classYear || 'Fr.');
+    setHeight(w.height || '');
+    setHometown(w.hometown || '');
+    setHighSchool(w.highSchool || '');
+    setMajor(w.major || '');
+    setPronunciation(w.pronunciation || '');
+    setAliasesInput((w.aliases || []).join(', '));
+    setOverrideLinkId(w.id);
+  }
+
+  async function handleWrestlerSubmit(e) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    const resolved = overrideLinkId
+      ? { athlete: genderRoster.find((r) => r.id === overrideLinkId) }
+      : resolveAthleteIdentity(name, genderRoster);
+    const existing = resolved?.athlete || null;
+    const mergedSeasons = Array.from(new Set([...(existing?.seasons || []), selectedSeason]));
+    const extraAliases = aliasesInput
+      .split(',')
+      .map((s) => s.trim())
       .filter(Boolean);
-    if (lines.length === 0) {
-      setBulkSchedulePreview([]);
-      return;
+
+    await onSaveWrestler({
+      ...(existing || {}),
+      id: existing?.id || slugifyId(`plr_${gender.toLowerCase()}`, name),
+      name: existing?.name || name.trim(),
+      classYear,
+      height: height.trim(),
+      hometown: hometown.trim(),
+      highSchool: highSchool.trim(),
+      major: major.trim(),
+      pronunciation: pronunciation.trim(),
+      seasons: mergedSeasons,
+      aliases: [...(existing?.aliases || []), ...extraAliases, name.trim()]
+    });
+    setName('');
+    setHeight('');
+    setHometown('');
+    setHighSchool('');
+    setMajor('');
+    setPronunciation('');
+    setAliasesInput('');
+    setOverrideLinkId('');
+  }
+
+  async function handlePrepareBulkPaste() {
+    const lines = String(bulkLines || '')
+      .replace(/\r/g, '')
+      .split('\n')
+      .filter((line) => line.trim().length > 0);
+    if (!lines.length) return;
+
+    const staged = [];
+    lines.forEach((line, idx) => {
+      const cols = line.includes('\t')
+        ? line.split('\t')
+        : line.includes('|')
+        ? line.split('|')
+        : line.split(',');
+
+      const rawName = (cols[0] || '').trim();
+      if (!rawName) return;
+
+      if (
+        idx === 0 &&
+        /^(name|golfer|player|athlete|full\s*name)$/i.test(rawName) &&
+        /^(class|yr|year|ht|height|hometown)/i.test((cols[1] || '').trim())
+      ) {
+        return;
+      }
+
+      const identity = resolveAthleteIdentity(rawName, genderRoster);
+      staged.push({
+        key: `${idx}_${rawName}`,
+        name: rawName,
+        classYear: (cols[1] || '').trim() || 'Fr.',
+        height: (cols[2] || '').trim(),
+        hometown: (cols[3] || '').trim(),
+        highSchool: (cols[4] || '').trim(),
+        major: (cols[5] || '').trim(),
+        pronunciation: (cols[6] || '').trim(),
+        matchType: identity.matchType,
+        matchedAthlete: identity.athlete,
+        linkToAthleteId: identity.athlete?.id || ''
+      });
+    });
+
+    if (!staged.length) return;
+    const hasFuzzy = staged.some((r) => r.matchType === 'fuzzy');
+    if (hasFuzzy) {
+      setPendingPasteQueue(staged);
+    } else {
+      await onCommitBulkRoster(staged);
+      setBulkLines('');
     }
+  }
 
-    const firstCols = splitDelimitedLine(lines[0]).map((c) => c.toLowerCase());
-    const hasHeader =
-      firstCols.some((c) => c.includes('tournament') || c.includes('event') || c.includes('date')) &&
-      !firstCols.some((c) => /\d{1,2}\/\d{1,2}\/\d{2,4}/.test(c));
+  function handleExportRoster(format) {
+    if (!filteredRoster.length) return;
+    const headers = [
+      'Name',
+      'Class',
+      'Height',
+      'Hometown',
+      'High School',
+      'Major',
+      'Pronunciation'
+    ];
+    const sep = format === 'csv' ? ',' : '\t';
+    const enc = (v) =>
+      format === 'csv' ? `"${String(v ?? '').replace(/"/g, '""')}"` : String(v ?? '');
+    const rows = [
+      headers.map(enc).join(sep),
+      ...filteredRoster.map((w) =>
+        [
+          w.name,
+          w.displayClassYear || '',
+          w.height || '',
+          w.hometown || '',
+          w.highSchool || '',
+          w.major || '',
+          w.pronunciation || ''
+        ]
+          .map(enc)
+          .join(sep)
+      )
+    ].join('\n');
+    downloadTextFile(
+      `gettysburg_${gender === 'M' ? 'mgolf' : 'wgolf'}_roster_${selectedSeason}.${format}`,
+      rows,
+      format === 'csv' ? 'text/csv;charset=utf-8;' : 'text/plain;charset=utf-8;'
+    );
+    onNotify?.(`Exported ${filteredRoster.length} golfers (${format.toUpperCase()}).`);
+  }
 
-    let colIdx = { startDate: 0, name: 1, courseName: 2, term: 3, teamPlace: 4, totalTeams: 5 };
-    const dataLines = hasHeader ? lines.slice(1) : lines;
+  function loadCompIntoForm(c) {
+    setEditingCompId(c.id || '');
+    setCompDate(c.startDate || '');
+    setCompName(c.name || '');
+    setTerm(c.term || 'FALL');
+    setLocationType(c.locationType || 'neutral');
+    setVenue(c.venue || '');
+    setCourseId(c.courseId || courses[0]?.id || '');
+    setIsConference(Boolean(c.isConference));
+    setIsPostseason(Boolean(c.isPostseason));
+    setOverrideSeriesId(c.canonicalEventId || '');
+  }
 
-    if (hasHeader) {
-      const findCol = (keys) => firstCols.findIndex((h) => keys.some((k) => h.includes(k)));
-      const dIdx = findCol(['date', 'start']);
-      const nIdx = findCol(['tournament', 'event', 'meet', 'name']);
-      const cIdx = findCol(['course', 'venue', 'site', 'location']);
-      const tIdx = findCol(['term', 'semester', 'split']);
-      const pIdx = findCol(['finish', 'place', 'result']);
-      const ttIdx = findCol(['teams', 'field']);
-      colIdx = {
-        startDate: dIdx >= 0 ? dIdx : 0,
-        name: nIdx >= 0 ? nIdx : 1,
-        courseName: cIdx >= 0 ? cIdx : 2,
-        term: tIdx >= 0 ? tIdx : 3,
-        teamPlace: pIdx >= 0 ? pIdx : 4,
-        totalTeams: ttIdx >= 0 ? ttIdx : 5
-      };
+  function resetCompForm() {
+    setEditingCompId('');
+    setCompDate('');
+    setCompName('');
+    setTerm('FALL');
+    setLocationType('neutral');
+    setVenue('');
+    setCourseId(courses[0]?.id || '');
+    setIsConference(false);
+    setIsPostseason(false);
+    setOverrideSeriesId('');
+  }
+
+  async function handleCompSubmit(e) {
+    e.preventDefault();
+    if (!compName.trim()) return;
+    const existingComp = editingCompId
+      ? seasonComps.find((c) => c.id === editingCompId) ||
+        genderCompetitions.find((c) => c.id === editingCompId) ||
+        {}
+      : {};
+    await onSaveComp(
+      {
+        ...existingComp,
+        ...(editingCompId ? { id: editingCompId } : {}),
+        season: selectedSeason,
+        startDate: compDate,
+        endDate: compDate,
+        name: compName.trim(),
+        term: inferTermFromDate(compDate, term),
+        locationType,
+        venue: venue.trim(),
+        courseId,
+        isConference,
+        isPostseason
+      },
+      overrideSeriesId || null
+    );
+    resetCompForm();
+  }
+
+  async function handlePrepareBulkSchedule() {
+    const lines = String(bulkScheduleLines || '')
+      .replace(/\r/g, '')
+      .split('\n')
+      .filter((l) => l.trim().length > 0);
+    if (!lines.length) return;
+
+    const staged = [];
+    lines.forEach((line, idx) => {
+      const cols = line.includes('\t')
+        ? line.split('\t')
+        : line.includes('|')
+        ? line.split('|')
+        : line.split(',');
+
+      const col0 = (cols[0] || '').trim();
+      const col1 = (cols[1] || '').trim();
+      if (!col0 && !col1) return;
+
+      if (
+        idx === 0 &&
+        /^(date|day)$/i.test(col0) &&
+        /^(event|tournament|meet|title|name)/i.test(col1)
+      ) {
+        return;
+      }
+
+      const rawDate = col0;
+      const rawEvent = col1 || col0;
+      const rawSite = (cols[2] || '').trim().toLowerCase();
+      const venueCol = (cols[3] || '').trim();
+      const termCol = (cols[4] || '').trim();
+      const ccCol = (cols[5] || '').trim().toLowerCase();
+      const postCol = (cols[6] || '').trim().toLowerCase();
+
+      let inferredSite = 'neutral';
+      if (rawSite.startsWith('h')) inferredSite = 'home';
+      else if (rawSite.startsWith('a')) inferredSite = 'away';
+      else if (rawSite.startsWith('n')) inferredSite = 'neutral';
+
+      const normDate = normalizeScheduleDate(rawDate, selectedSeason);
+      const isConf =
+        ['y', 'yes', 'true', '1', 'cc', 'conf'].includes(ccCol) ||
+        /centennial/i.test(rawEvent);
+      const isPost =
+        ['y', 'yes', 'true', '1', 'post'].includes(postCol) ||
+        /(championship|regional|ncaa)/i.test(rawEvent);
+
+      const resolvedSeries = resolveCanonicalEventSeries(rawEvent, genderSeries);
+      staged.push({
+        key: `${idx}_${rawEvent}`,
+        startDate: normDate,
+        name: rawEvent,
+        locationType: inferredSite,
+        venue: venueCol,
+        term: inferTermFromDate(normDate, termCol),
+        isConference: isConf,
+        isPostseason: isPost,
+        matchType: resolvedSeries.matchType,
+        matchedSeries: resolvedSeries.series,
+        canonicalTitle: resolvedSeries.canonicalTitle,
+        linkToSeriesId: resolvedSeries.series?.id || ''
+      });
+    });
+
+    if (!staged.length) return;
+    if (staged.some((r) => r.matchType === 'fuzzy')) {
+      setPendingScheduleQueue(staged);
+    } else {
+      await onCommitBulkSchedule(staged);
+      setBulkScheduleLines('');
     }
+  }
 
-    const parsed = dataLines
-      .map((line) => {
-        const cols = splitDelimitedLine(line);
-        const name = (cols[colIdx.name] || '').trim();
-        if (!name) return null;
-        const { isoDate, term } = normalizeScheduleDateAndTerm(
-          cols[colIdx.startDate] || '',
-          cols[colIdx.term] || ''
-        );
-        return {
-          startDate: isoDate,
-          name,
-          courseName: (cols[colIdx.courseName] || '').trim(),
-          term,
-          teamPlace: (cols[colIdx.teamPlace] || '').trim(),
-          totalTeams: (cols[colIdx.totalTeams] || '').trim()
-        };
-      })
-      .filter(Boolean);
-
-    setBulkSchedulePreview(parsed);
-  };
+  async function handleSeasonSubmit(e) {
+    e.preventDefault();
+    if (!newSeasonId.trim()) return;
+    await onSaveSeason({
+      seasonId: newSeasonId.trim(),
+      label: newSeasonId.trim(),
+      isActive: false
+    });
+    setNewSeasonId('');
+  }
 
   return (
     <div className="space-y-5">
-      {/* PERSISTENT ACTIVE SEASON & SUB-NAVIGATION BAR (MATCHING WRESTLING) */}
-      <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
-        {/* Sub-navigation tabs */}
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* PILLAR TOOLBAR WITH SEASON SELECTOR + SUB-TABS (EXACT WRESTLING MATCH) */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
           {[
-            {
-              id: 'roster',
-              label: `1A. ${gender === 'M' ? "Men's" : "Women's"} Roster (${seasonRoster.length})`,
-              icon: Users
-            },
-            {
-              id: 'schedule',
-              label: `1B. Tournament Schedule (${seasonComps.length})`,
-              icon: Calendar
-            },
-            {
-              id: 'courses',
-              label: `1C. Course & Tee Registry (${courses.length})`,
-              icon: MapPin
-            }
-          ].map((tab) => {
-            const IconComponent = tab.icon;
-            const active = masterSection === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setMasterSection(tab.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-extrabold transition cursor-pointer ${
-                  active
-                    ? 'bg-emerald-950 text-amber-300 shadow-sm'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <IconComponent className="w-3.5 h-3.5" />
-                {tab.label}
-              </button>
-            );
-          })}
+            { id: 'roster', label: `Season Roster (${seasonRoster.length})`, icon: Users },
+            { id: 'schedule', label: `Schedule & Events (${seasonComps.length})`, icon: Calendar },
+            { id: 'courses', label: `Courses & Tees (${courses.length})`, icon: MapPin },
+            { id: 'seasons', label: `Seasons (${seasons.length})`, icon: Flag }
+          ].map((sub) => (
+            <button
+              key={sub.id}
+              type="button"
+              onClick={() => setMasterSection(sub.id)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold border transition cursor-pointer ${
+                masterSection === sub.id
+                  ? 'bg-emerald-950 text-white border-emerald-950'
+                  : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+              }`}
+            >
+              {renderLucideIcon(sub.icon, 'h-4 w-4')}
+              {sub.label}
+            </button>
+          ))}
         </div>
 
-        {/* Active Season Selector + Quick Add Season */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-            Active Season:
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-bold uppercase text-slate-500">
+            {gender === 'M' ? "Men's" : "Women's"} Season:
           </span>
           <select
-            aria-label="Master Data Active Season"
             value={selectedSeason}
             onChange={(e) => setSelectedSeason(e.target.value)}
-            className="bg-emerald-50 border border-emerald-300 rounded-lg px-3 py-1.5 text-xs font-extrabold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+            className="bg-slate-50 border border-slate-300 rounded-md px-3 py-1.5 text-xs sm:text-sm font-bold text-emerald-950"
           >
             {seasons.map((s) => (
               <option key={s.seasonId} value={s.seasonId}>
-                {s.label} Season
+                {s.label}
               </option>
             ))}
-            <option value="ALL">All Seasons ({genderRoster.length} Career)</option>
           </select>
-
-          {masterSection === 'schedule' && (
-            <div className="flex rounded-lg border border-slate-300 overflow-hidden text-[11px] font-bold">
-              {['ALL', 'FALL', 'SPRING'].map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setTermFilter(t)}
-                  className={`px-2 py-1.5 transition cursor-pointer ${
-                    termFilter === t
-                      ? 'bg-emerald-900 text-white'
-                      : 'bg-white text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {showNewSeason ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                onAddSeason(newSeasonInput);
-                setNewSeasonInput('');
-                setShowNewSeason(false);
-              }}
-              className="flex items-center gap-1"
-            >
-              <input
-                type="text"
-                placeholder="e.g. 2027-28"
-                value={newSeasonInput}
-                onChange={(e) => setNewSeasonInput(e.target.value)}
-                className="w-24 text-xs border border-slate-300 rounded px-2 py-1"
-              />
-              <button
-                type="submit"
-                className="bg-emerald-900 text-white text-[11px] font-bold px-2 py-1 rounded cursor-pointer"
-              >
-                Save
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowNewSeason(false)}
-                className="text-xs text-slate-500 px-1 cursor-pointer"
-              >
-                &times;
-              </button>
-            </form>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowNewSeason(true)}
-              className="text-[11px] font-bold text-emerald-900 hover:bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg cursor-pointer"
-            >
-              + Season
-            </button>
-          )}
         </div>
       </div>
 
-      {/* SUB-VIEW A: CANONICAL ROSTER */}
+      {/* ================================================================= */}
+      {/* ROSTER SUB-SECTION                                                */}
+      {/* ================================================================= */}
       {masterSection === 'roster' && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-extrabold text-slate-900">
-                  {gender === 'M' ? "Men's Golf" : "Women's Golf"} Roster
-                </h2>
-                <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-950 border border-emerald-300">
-                  {activeSeasonLabel}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Showing {seasonRoster.length} student-athletes for {activeSeasonLabel} ({genderRoster.length} total in {gender === 'M' ? "Men's" : "Women's"} database). Sorted alphabetically by last name.
-              </p>
+        <>
+          <div className="bg-white rounded-xl border border-slate-200 px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-slate-600">
+              <strong className="text-slate-900">Cross-Season Identity Linking:</strong>{' '}
+              {gender === 'M' ? "Men's" : "Women's"} golfers keep one permanent career ID across
+              seasons while tracking per-season class snapshots.
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {selectedSeason !== 'ALL' && seasons.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const idx = seasons.findIndex((s) => s.seasonId === selectedSeason);
-                    const prevSeason = seasons[idx + 1]?.seasonId || '2025-26';
-                    onCarryOverReturners(prevSeason, selectedSeason);
-                  }}
-                  className="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold px-3 py-2 rounded-lg transition cursor-pointer"
-                >
-                  Carry Over Returners &rarr; {selectedSeason}
-                </button>
-              )}
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => setShowBulkRoster((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-xs font-extrabold px-3 py-2 rounded-lg transition cursor-pointer"
+                onClick={openCarryOverDialog}
+                className="inline-flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold px-3 py-1.5 rounded-md transition cursor-pointer"
               >
-                <Upload className="w-3.5 h-3.5" />
-                {showBulkRoster ? 'Hide Bulk Roster Importer' : 'Bulk Import Roster (Sheets / CSV)'}
+                <UserPlus className="h-3.5 w-3.5 text-amber-700" />
+                Carry Over Returners
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMergePrimaryId(genderRoster[0]?.id || '');
+                  setMergeDuplicateId(genderRoster[1]?.id || '');
+                  setShowMergeModal(true);
+                }}
+                disabled={genderRoster.length < 2}
+                className="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-800 border border-slate-300 text-xs font-bold px-3 py-1.5 rounded-md transition cursor-pointer"
+              >
+                <GitMerge className="h-3.5 w-3.5" />
+                Merge Duplicate Athlete
               </button>
             </div>
           </div>
 
-          {/* BULK ROSTER IMPORTER DRAWER */}
-          {showBulkRoster && (
-            <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-4 space-y-4">
+              {/* 7-Column Tab-Separated Excel/Sheets Bulk Paste */}
+              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-900">
+                    Paste Roster from Excel / Sheets
+                  </h2>
+                  <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded">
+                    7-COL TSV
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Copy 7 columns directly from Excel/Sheets (automatically matches returning
+                  golfers across seasons):
+                </p>
+                <div className="bg-slate-900 text-amber-300 rounded-md px-2.5 py-2 text-[11px] font-mono overflow-x-auto whitespace-nowrap">
+                  Name &rarr; Class &rarr; Ht &rarr; Hometown &rarr; High School &rarr; Major
+                  &rarr; Pronunciation
+                </div>
+                <textarea
+                  rows={5}
+                  value={bulkLines}
+                  onChange={(e) => setBulkLines(e.target.value)}
+                  placeholder={
+                    'Daniel Casanta\tSr.\t5-11\tSouthbury, Conn.\tPomperaug\tBusiness, Organizations & Management\tkuh-SAN-tuh\nPatrick Kilcoyne\tJr.\t6-0\tBelmont, Mass.\tBelmont Hill\tEconomics\tkill-COYN'
+                  }
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs font-mono whitespace-pre overflow-x-auto"
+                />
+                <button
+                  type="button"
+                  onClick={handlePrepareBulkPaste}
+                  className="w-full bg-emerald-900 hover:bg-emerald-800 text-white font-bold text-xs py-2.5 rounded-md transition cursor-pointer"
+                >
+                  Import &amp; Link Rows to {selectedSeason}
+                </button>
+              </div>
+
+              {/* Single Golfer Add / Edit Form */}
+              <form
+                onSubmit={handleWrestlerSubmit}
+                className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3"
+              >
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Add / Edit Single Golfer ({selectedSeason})
+                </h3>
                 <div>
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-950">
-                    Bulk Paste {gender === 'M' ? "Men's" : "Women's"} Roster from Google Sheets / Excel
-                  </h3>
-                  <p className="text-[11px] text-emerald-800">
-                    Columns: <code className="bg-white px-1 rounded">Name</code> &bull;{' '}
-                    <code className="bg-white px-1 rounded">Class</code> &bull;{' '}
-                    <code className="bg-white px-1 rounded">Hometown</code> &bull;{' '}
-                    <code className="bg-white px-1 rounded">High School</code> &bull;{' '}
-                    <code className="bg-white px-1 rounded">Major</code> &bull;{' '}
-                    <code className="bg-white px-1 rounded">Pronunciation</code> (existing golfers automatically merge &amp; add season tag)
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Full Name *</label>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      setOverrideLinkId('');
+                    }}
+                    placeholder="e.g., Daniel Casanta"
+                    className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                  />
+                  {singleMatchPreview && singleMatchPreview.athlete && (
+                    <div className="mt-1.5 rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-[11px] text-emerald-950 flex items-center justify-between gap-2">
+                      <span>
+                        {singleMatchPreview.matchType === 'exact'
+                          ? 'Linked to existing athlete:'
+                          : 'Possible returning athlete:'}{' '}
+                        <strong>{singleMatchPreview.athlete.name}</strong> (
+                        {(singleMatchPreview.athlete.seasons || []).join(', ')})
+                      </span>
+                      {singleMatchPreview.matchType === 'fuzzy' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverrideLinkId(singleMatchPreview.athlete.id);
+                            loadWrestlerIntoForm(singleMatchPreview.athlete);
+                          }}
+                          className="underline font-bold text-emerald-800 shrink-0 cursor-pointer"
+                        >
+                          Use Profile
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Class</label>
+                    <select
+                      value={classYear}
+                      onChange={(e) => setClassYear(e.target.value)}
+                      className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
+                    >
+                      {['Fr.', 'So.', 'Jr.', 'Sr.', 'Gr.'].map((yr) => (
+                        <option key={yr} value={yr}>
+                          {yr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Height</label>
+                    <input
+                      type="text"
+                      value={height}
+                      onChange={(e) => setHeight(e.target.value)}
+                      placeholder="5-11"
+                      className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Hometown</label>
+                    <input
+                      type="text"
+                      value={hometown}
+                      onChange={(e) => setHometown(e.target.value)}
+                      placeholder="Southbury, Conn."
+                      className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      High School
+                    </label>
+                    <input
+                      type="text"
+                      value={highSchool}
+                      onChange={(e) => setHighSchool(e.target.value)}
+                      placeholder="Pomperaug"
+                      className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Major</label>
+                    <input
+                      type="text"
+                      value={major}
+                      onChange={(e) => setMajor(e.target.value)}
+                      placeholder="Economics"
+                      className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Pronunciation
+                    </label>
+                    <input
+                      type="text"
+                      value={pronunciation}
+                      onChange={(e) => setPronunciation(e.target.value)}
+                      placeholder="kuh-SAN-tuh"
+                      className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Extra Scoreboard Aliases (comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={aliasesInput}
+                    onChange={(e) => setAliasesInput(e.target.value)}
+                    placeholder="Optional spelling variants"
+                    className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs py-2.5 rounded-md transition cursor-pointer"
+                >
+                  Save Golfer
+                </button>
+              </form>
+            </div>
+
+            {/* 7-Field Roster Table + TXT/TSV/CSV Export Bar */}
+            <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-900">
+                    {selectedSeason} {gender === 'M' ? "Men's" : "Women's"} Roster (
+                    {filteredRoster.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Click any row to edit &bull; Career Athletes in DB: {genderRoster.length}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-bold text-emerald-900">Target Season:</span>
-                  <select
-                    value={bulkRosterSeason}
-                    onChange={(e) => setBulkRosterSeason(e.target.value)}
-                    className="text-xs font-bold border border-emerald-300 rounded px-2.5 py-1.5 bg-white text-emerald-950"
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-44">
+                    <input
+                      type="text"
+                      value={rosterSearch}
+                      onChange={(e) => setRosterSearch(e.target.value)}
+                      placeholder="Filter roster..."
+                      className="w-full rounded-md border border-slate-300 pl-7 pr-2.5 py-1.5 text-xs"
+                    />
+                    <span className="absolute left-2 top-2 text-slate-400">
+                      <Search className="h-3.5 w-3.5" />
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExportRoster('txt')}
+                    className="inline-flex items-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold px-2.5 py-1.5 rounded-md cursor-pointer"
                   >
-                    {seasons.map((s) => (
-                      <option key={s.seasonId} value={s.seasonId}>
-                        {s.label}
-                      </option>
-                    ))}
-                  </select>
+                    <Download className="h-3.5 w-3.5" />
+                    TXT
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportRoster('tsv')}
+                    className="inline-flex items-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold px-2.5 py-1.5 rounded-md cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    TSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportRoster('csv')}
+                    className="inline-flex items-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold px-2.5 py-1.5 rounded-md cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    CSV
+                  </button>
                 </div>
               </div>
 
-              <textarea
-                rows={5}
-                value={bulkRosterText}
-                onChange={(e) => {
-                  setBulkRosterText(e.target.value);
-                  parseRosterPaste(e.target.value);
-                }}
-                placeholder={`Paste tab-separated rows from Google Sheets or CSV:\nDaniel Casanta\tSr.\tSouthbury, Conn.\tPomperaug\tBusiness, Organizations & Management\tkuh-SAN-tuh\nPatrick Kilcoyne\tJr.\tBelmont, Mass.\tBelmont Hill\tEconomics\tkill-COYN`}
-                className="w-full text-xs font-mono border border-emerald-300 rounded-lg p-3 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-700"
-              />
-
-              {bulkRosterPreview.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold text-emerald-950">
-                      Parsed {bulkRosterPreview.length} {gender === 'M' ? "Men's" : "Women's"} Golfers Ready to Commit
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBulkRosterText('');
-                          setBulkRosterPreview([]);
-                        }}
-                        className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2 py-1 cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onBulkImportRoster(bulkRosterPreview, bulkRosterSeason);
-                          setBulkRosterText('');
-                          setBulkRosterPreview([]);
-                          setShowBulkRoster(false);
-                        }}
-                        className="bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold px-4 py-1.5 rounded-lg shadow-sm cursor-pointer"
-                      >
-                        Commit {bulkRosterPreview.length} Golfers to Firestore
-                      </button>
-                    </div>
-                  </div>
-                  <div className="max-h-44 overflow-y-auto border border-emerald-200 rounded-lg bg-white">
-                    <table className="w-full text-[11px] text-left">
-                      <thead className="bg-emerald-950 text-white uppercase">
-                        <tr>
-                          <th className="py-1.5 px-2.5">Name</th>
-                          <th className="py-1.5 px-2.5">Cl.</th>
-                          <th className="py-1.5 px-2.5">Hometown</th>
-                          <th className="py-1.5 px-2.5">High School</th>
-                          <th className="py-1.5 px-2.5">Major</th>
-                          <th className="py-1.5 px-2.5">Pronunciation</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {bulkRosterPreview.map((r, i) => (
-                          <tr key={i}>
-                            <td className="py-1.5 px-2.5 font-bold text-slate-900">{r.name}</td>
-                            <td className="py-1.5 px-2.5">{r.classYear}</td>
-                            <td className="py-1.5 px-2.5">{r.hometown || '—'}</td>
-                            <td className="py-1.5 px-2.5">{r.highSchool || '—'}</td>
-                            <td className="py-1.5 px-2.5">{r.major || '—'}</td>
-                            <td className="py-1.5 px-2.5 italic">{r.pronunciation || '—'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              onAddPlayer(playerForm);
-              setPlayerForm({
-                name: '',
-                classYear: 'Fr.',
-                hometown: '',
-                highSchool: '',
-                major: '',
-                pronunciation: ''
-              });
-            }}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200"
-          >
-            <input
-              type="text"
-              required
-              placeholder="Full Name (e.g. Daniel Casanta) *"
-              value={playerForm.name}
-              onChange={(e) => setPlayerForm({ ...playerForm, name: e.target.value })}
-              className="lg:col-span-2 text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
-            />
-            <select
-              value={playerForm.classYear}
-              onChange={(e) => setPlayerForm({ ...playerForm, classYear: e.target.value })}
-              className="text-xs border border-slate-300 rounded px-2 py-2 bg-white"
-            >
-              <option value="Fr.">Fr.</option>
-              <option value="So.">So.</option>
-              <option value="Jr.">Jr.</option>
-              <option value="Sr.">Sr.</option>
-              <option value="Gr.">Gr.</option>
-            </select>
-            <input
-              type="text"
-              placeholder="Hometown"
-              value={playerForm.hometown}
-              onChange={(e) => setPlayerForm({ ...playerForm, hometown: e.target.value })}
-              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
-            />
-            <input
-              type="text"
-              placeholder="High School"
-              value={playerForm.highSchool}
-              onChange={(e) => setPlayerForm({ ...playerForm, highSchool: e.target.value })}
-              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
-            />
-            <input
-              type="text"
-              placeholder="Major"
-              value={playerForm.major}
-              onChange={(e) => setPlayerForm({ ...playerForm, major: e.target.value })}
-              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
-            />
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                placeholder="Pronunciation"
-                value={playerForm.pronunciation}
-                onChange={(e) => setPlayerForm({ ...playerForm, pronunciation: e.target.value })}
-                className="w-full text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
-              />
-              <button
-                type="submit"
-                className="bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold rounded px-3 py-2 inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" /> Add
-              </button>
-            </div>
-          </form>
-
-          <div className="overflow-x-auto border border-slate-200 rounded-lg">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 text-slate-600 uppercase border-b border-slate-200">
-                <tr>
-                  <th className="py-2.5 px-3">Student-Athlete</th>
-                  <th className="py-2.5 px-3">Cl.</th>
-                  <th className="py-2.5 px-3">Hometown / High School</th>
-                  <th className="py-2.5 px-3">Major</th>
-                  <th className="py-2.5 px-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {seasonRoster.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-8 text-center text-slate-500">
-                      No {gender === 'M' ? "Men's" : "Women's"} golfers tagged for{' '}
-                      <strong>{activeSeasonLabel}</strong> yet. Add a golfer above, carry over returners, or use Bulk Import.
-                    </td>
-                  </tr>
-                ) : (
-                  seasonRoster.map((p) =>
-                    editingPlayerId === p.id && editDraft ? (
-                      <tr key={p.id} className="bg-amber-50/70">
-                        <td className="py-2 px-3">
-                          <input
-                            type="text"
-                            value={editDraft.name}
-                            onChange={(e) => setEditDraft({ ...editDraft, name: e.target.value })}
-                            className="w-full text-xs border border-slate-300 rounded px-2 py-1 bg-white font-bold"
-                          />
-                          <input
-                            type="text"
-                            placeholder="Pronunciation"
-                            value={editDraft.pronunciation || ''}
-                            onChange={(e) =>
-                              setEditDraft({ ...editDraft, pronunciation: e.target.value })
-                            }
-                            className="w-full mt-1 text-[11px] border border-slate-300 rounded px-2 py-0.5 bg-white"
-                          />
-                        </td>
-                        <td className="py-2 px-3">
-                          <select
-                            value={editDraft.classYear}
-                            onChange={(e) =>
-                              setEditDraft({ ...editDraft, classYear: e.target.value })
-                            }
-                            className="text-xs border border-slate-300 rounded px-1.5 py-1 bg-white"
-                          >
-                            <option value="Fr.">Fr.</option>
-                            <option value="So.">So.</option>
-                            <option value="Jr.">Jr.</option>
-                            <option value="Sr.">Sr.</option>
-                            <option value="Gr.">Gr.</option>
-                          </select>
-                        </td>
-                        <td className="py-2 px-3 space-y-1">
-                          <input
-                            type="text"
-                            placeholder="Hometown"
-                            value={editDraft.hometown || ''}
-                            onChange={(e) =>
-                              setEditDraft({ ...editDraft, hometown: e.target.value })
-                            }
-                            className="w-full text-xs border border-slate-300 rounded px-2 py-1 bg-white"
-                          />
-                          <input
-                            type="text"
-                            placeholder="High School"
-                            value={editDraft.highSchool || ''}
-                            onChange={(e) =>
-                              setEditDraft({ ...editDraft, highSchool: e.target.value })
-                            }
-                            className="w-full text-[11px] border border-slate-300 rounded px-2 py-0.5 bg-white"
-                          />
-                        </td>
-                        <td className="py-2 px-3">
-                          <input
-                            type="text"
-                            placeholder="Major"
-                            value={editDraft.major || ''}
-                            onChange={(e) => setEditDraft({ ...editDraft, major: e.target.value })}
-                            className="w-full text-xs border border-slate-300 rounded px-2 py-1 bg-white"
-                          />
-                        </td>
-                        <td className="py-2 px-3 text-right space-x-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onUpdatePlayer(editDraft);
-                              setEditingPlayerId(null);
-                              setEditDraft(null);
-                            }}
-                            className="text-[11px] font-bold bg-emerald-800 text-white px-2.5 py-1 rounded cursor-pointer"
-                          >
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingPlayerId(null);
-                              setEditDraft(null);
-                            }}
-                            className="text-[11px] font-bold bg-slate-200 text-slate-700 px-2 py-1 rounded cursor-pointer"
-                          >
-                            Cancel
-                          </button>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 uppercase text-slate-500">
+                      <th className="py-2 px-2 text-left">Name</th>
+                      <th className="py-2 px-1.5 text-center">Class</th>
+                      <th className="py-2 px-1.5 text-center">Ht</th>
+                      <th className="py-2 px-2 text-left">Hometown</th>
+                      <th className="py-2 px-2 text-left">High School</th>
+                      <th className="py-2 px-2 text-left">Major</th>
+                      <th className="py-2 px-2 text-left">Pronunciation</th>
+                      <th className="py-2 px-1.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredRoster.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="py-6 text-center text-slate-500">
+                          No golfers added for {selectedSeason} yet.
                         </td>
                       </tr>
                     ) : (
-                      <tr key={p.id} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-3 font-bold text-slate-900">
-                          {p.name}
-                          {p.pronunciation && (
-                            <span className="ml-1.5 text-[11px] font-normal italic text-slate-400">
-                              ({p.pronunciation})
-                            </span>
-                          )}
-                          {selectedSeason === 'ALL' && (p.seasons || []).length > 0 && (
-                            <div className="text-[10px] font-semibold text-emerald-700 mt-0.5">
-                              Seasons: {(p.seasons || []).join(', ')}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-600">{p.classYear}</td>
-                        <td className="py-2.5 px-3 text-slate-600">
-                          {p.hometown || '—'} {p.highSchool ? `(${p.highSchool})` : ''}
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-600">{p.major || '—'}</td>
-                        <td className="py-2.5 px-3 text-right">
-                          {confirmDeleteId === p.id ? (
-                            <span className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => onDeletePlayer(p.id)}
-                                className="text-[11px] font-bold bg-rose-600 text-white px-2 py-0.5 rounded cursor-pointer"
+                      filteredRoster.map((w) => (
+                        <tr
+                          key={w.id}
+                          onClick={() => loadWrestlerIntoForm(w)}
+                          className="hover:bg-emerald-50/50 cursor-pointer"
+                        >
+                          <td className="py-2.5 px-2 font-bold text-slate-900 whitespace-nowrap">
+                            {w.name}
+                            {(w.seasons || []).length > 1 && (
+                              <span
+                                className="ml-1.5 text-[10px] font-bold bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded"
+                                title={`Seasons: ${w.seasons.join(', ')}`}
                               >
-                                Confirm
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="text-[11px] font-bold bg-slate-200 text-slate-700 px-2 py-0.5 rounded cursor-pointer"
-                              >
-                                Cancel
-                              </button>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingPlayerId(p.id);
-                                  setEditDraft({ ...p });
-                                }}
-                                className="text-[11px] font-bold text-emerald-800 hover:bg-emerald-50 px-2 py-0.5 rounded cursor-pointer"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(p.id)}
-                                className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer"
-                                title="Remove golfer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </span>
-                          )}
-                        </td>
+                                {w.seasons.length}Y
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-1.5 text-center text-slate-600">
+                            {w.displayClassYear || '—'}
+                          </td>
+                          <td className="py-2.5 px-1.5 text-center text-slate-600 whitespace-nowrap">
+                            {w.height || '—'}
+                          </td>
+                          <td className="py-2.5 px-2 text-slate-700">{w.hometown || '—'}</td>
+                          <td className="py-2.5 px-2 text-slate-600">{w.highSchool || '—'}</td>
+                          <td className="py-2.5 px-2 text-slate-600">{w.major || '—'}</td>
+                          <td className="py-2.5 px-2 italic text-slate-500">
+                            {w.pronunciation || '—'}
+                          </td>
+                          <td
+                            className="py-2.5 px-1.5 text-right"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onDeleteWrestler(w.id)}
+                              className="inline-flex items-center gap-1 text-rose-700 hover:text-rose-900 font-semibold px-1.5 py-1 rounded hover:bg-rose-50 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ================================================================= */}
+      {/* SCHEDULE SUB-SECTION (ALL EVENTS ASSUMED TOURNAMENT)              */}
+      {/* ================================================================= */}
+      {masterSection === 'schedule' && (
+        <div className="space-y-6">
+          <div className="bg-white rounded-xl border border-slate-200 px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-slate-600">
+              <strong className="text-slate-900">Canonical Tournament Series:</strong> Annual
+              tournaments link automatically across seasons ({genderSeries.length} canonical series
+              tracked).
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSeriesPrimaryId(genderSeries[0]?.id || '');
+                setSeriesDuplicateId(genderSeries[1]?.id || '');
+                setShowSeriesMergeModal(true);
+              }}
+              disabled={genderSeries.length < 2}
+              className="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-800 border border-slate-300 text-xs font-bold px-3 py-1.5 rounded-md transition cursor-pointer"
+            >
+              <GitMerge className="h-3.5 w-3.5" />
+              Merge Tournament Series
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-4 space-y-4">
+              {/* Mass Schedule Importer */}
+              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-900">
+                    Mass Schedule Importer
+                  </h2>
+                  <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded">
+                    TSV / TAB
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Paste rows from Excel/Sheets (all events default to Tournament stroke play and
+                  link to Canonical Series):
+                </p>
+                <div className="bg-slate-900 text-amber-300 rounded-md px-2.5 py-2 text-[11px] font-mono overflow-x-auto whitespace-nowrap">
+                  Date &rarr; Tournament Name &rarr; Site &rarr; Venue / Course &rarr; Term &rarr;
+                  CC &rarr; Post
+                </div>
+                <textarea
+                  rows={5}
+                  value={bulkScheduleLines}
+                  onChange={(e) => setBulkScheduleLines(e.target.value)}
+                  placeholder={
+                    '9/12/2026\tGettysburg Fall Invitational\tHome\tHanover Country Club\tFall\tNo\tNo\n4/18/2027\tCentennial Conference Championship\tNeutral\tWaynesboro Country Club\tSpring\tYes\tYes'
+                  }
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs font-mono whitespace-pre overflow-x-auto"
+                />
+                <button
+                  type="button"
+                  onClick={handlePrepareBulkSchedule}
+                  className="w-full bg-emerald-900 hover:bg-emerald-800 text-white font-bold text-xs py-2.5 rounded-md transition cursor-pointer"
+                >
+                  Import &amp; Link Schedule to {selectedSeason}
+                </button>
+              </div>
+
+              {/* Single Tournament Form */}
+              <form
+                onSubmit={handleCompSubmit}
+                className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    {editingCompId
+                      ? `Edit Tournament (${selectedSeason})`
+                      : `Add Single Tournament (${selectedSeason})`}
+                  </h3>
+                  {editingCompId && (
+                    <button
+                      type="button"
+                      onClick={resetCompForm}
+                      className="text-[11px] font-bold text-slate-500 hover:text-emerald-900 underline cursor-pointer"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Tournament Name *
+                  </label>
+                  <input
+                    type="text"
+                    value={compName}
+                    onChange={(e) => {
+                      setCompName(e.target.value);
+                      setOverrideSeriesId('');
+                    }}
+                    placeholder="e.g., Gettysburg Fall Invitational"
+                    className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                  />
+                  {singleSeriesPreview && (
+                    <div className="mt-1.5 rounded-md bg-slate-50 border border-slate-200 px-2.5 py-1.5 text-[11px] text-slate-700 space-y-1">
+                      <div>
+                        Canonical Series:{' '}
+                        <strong className="text-emerald-950">
+                          {overrideSeriesId
+                            ? genderSeries.find((s) => s.id === overrideSeriesId)?.title
+                            : singleSeriesPreview.series?.title ||
+                              singleSeriesPreview.canonicalTitle}
+                        </strong>
+                      </div>
+                      {genderSeries.length > 0 && (
+                        <select
+                          value={overrideSeriesId}
+                          onChange={(e) => setOverrideSeriesId(e.target.value)}
+                          className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                        >
+                          <option value="">
+                            Auto: {singleSeriesPreview.series?.title || singleSeriesPreview.canonicalTitle}
+                          </option>
+                          {genderSeries.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              Link to: {s.title}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Date</label>
+                    <input
+                      type="date"
+                      value={compDate}
+                      onChange={(e) => {
+                        setCompDate(e.target.value);
+                        if (e.target.value) setTerm(inferTermFromDate(e.target.value));
+                      }}
+                      className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Term</label>
+                    <select
+                      value={term}
+                      onChange={(e) => setTerm(e.target.value)}
+                      className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                    >
+                      <option value="FALL">Fall</option>
+                      <option value="SPRING">Spring</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Site</label>
+                    <select
+                      value={locationType}
+                      onChange={(e) => setLocationType(e.target.value)}
+                      className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                    >
+                      <option value="home">Home</option>
+                      <option value="away">Away</option>
+                      <option value="neutral">Neutral</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Host Course
+                    </label>
+                    <select
+                      value={courseId}
+                      onChange={(e) => setCourseId(e.target.value)}
+                      className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                    >
+                      {courses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Venue / City Note
+                  </label>
+                  <input
+                    type="text"
+                    value={venue}
+                    onChange={(e) => setVenue(e.target.value)}
+                    placeholder="e.g., Hanover CC / Abbottstown, Pa."
+                    className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                  />
+                </div>
+
+                <div className="flex items-center gap-5 pt-1 text-xs font-semibold text-slate-700">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isConference}
+                      onChange={(e) => setIsConference(e.target.checked)}
+                    />
+                    Centennial Conf.
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isPostseason}
+                      onChange={(e) => setIsPostseason(e.target.checked)}
+                    />
+                    Postseason
+                  </label>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs py-2.5 rounded-md transition cursor-pointer"
+                >
+                  {editingCompId ? 'Update Tournament' : `Add Tournament to ${selectedSeason}`}
+                </button>
+              </form>
+            </div>
+
+            <div className="lg:col-span-8 space-y-6">
+              {/* Season Schedule Table */}
+              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-900">
+                    {selectedSeason} {gender === 'M' ? "Men's" : "Women's"} Schedule (
+                    {seasonComps.length} Tournaments)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Click any row to edit date, course, site, or CC / Postseason flags
+                  </p>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 uppercase text-slate-500">
+                        <th className="py-2 px-2 text-left">Date</th>
+                        <th className="py-2 px-1.5 text-center">Order</th>
+                        <th className="py-2 px-3 text-left">Tournament</th>
+                        <th className="py-2 px-3 text-left">Canonical Series</th>
+                        <th className="py-2 px-2 text-center">Term</th>
+                        <th className="py-2 px-2 text-center">Site</th>
+                        <th className="py-2 px-2 text-right">Action</th>
                       </tr>
-                    )
-                  )
-                )}
-              </tbody>
-            </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {seasonComps.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="py-6 text-center text-slate-500">
+                            No scheduled tournaments for {selectedSeason} yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        seasonComps.map((c) => {
+                          const sameDayGroup = seasonComps.filter(
+                            (item) => (item.startDate || '') === (c.startDate || '')
+                          );
+                          const posInDay = sameDayGroup.findIndex((item) => item.id === c.id);
+                          const hasSameDayPeers = sameDayGroup.length > 1;
+                          const isEditing = editingCompId === c.id;
+                          return (
+                            <tr
+                              key={c.id}
+                              onClick={() => loadCompIntoForm(c)}
+                              className={
+                                isEditing
+                                  ? 'bg-amber-50/80 cursor-pointer'
+                                  : 'hover:bg-emerald-50/50 cursor-pointer'
+                              }
+                            >
+                              <td className="py-2.5 px-2 text-slate-600 whitespace-nowrap">
+                                {c.startDate || 'TBD'}
+                              </td>
+                              <td
+                                className="py-2.5 px-1.5 text-center whitespace-nowrap"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {hasSameDayPeers ? (
+                                  <div className="inline-flex items-center gap-1 bg-amber-50 border border-amber-300 rounded px-1.5 py-0.5">
+                                    <span className="text-[11px] font-extrabold text-amber-950">
+                                      #{posInDay + 1}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={posInDay === 0}
+                                      onClick={() => onReorderComp?.(c.id, 'up')}
+                                      title="Move earlier on this date"
+                                      className="text-slate-700 hover:text-emerald-900 disabled:opacity-30 font-bold px-0.5 cursor-pointer"
+                                    >
+                                      &uarr;
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={posInDay === sameDayGroup.length - 1}
+                                      onClick={() => onReorderComp?.(c.id, 'down')}
+                                      title="Move later on this date"
+                                      className="text-slate-700 hover:text-emerald-900 disabled:opacity-30 font-bold px-0.5 cursor-pointer"
+                                    >
+                                      &darr;
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 font-bold text-slate-900">
+                                {c.name}
+                                {c.isConference && (
+                                  <span className="ml-2 text-[10px] font-bold bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded">
+                                    CC
+                                  </span>
+                                )}
+                                {c.isPostseason && (
+                                  <span className="ml-1.5 text-[10px] font-bold bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded">
+                                    POST
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-600">
+                                {c.canonicalEventTitle || '—'}
+                              </td>
+                              <td className="py-2.5 px-2 text-center text-slate-600">
+                                {c.term || 'FALL'}
+                              </td>
+                              <td className="py-2.5 px-2 text-center uppercase text-slate-600">
+                                {c.locationType || 'neutral'}
+                              </td>
+                              <td
+                                className="py-2.5 px-2 text-right"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (editingCompId === c.id) resetCompForm();
+                                    onDeleteComp(c.id);
+                                  }}
+                                  className="inline-flex items-center gap-1 text-rose-700 hover:text-rose-900 font-semibold px-2 py-1 rounded hover:bg-rose-50 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Canonical Tournament Series Registry */}
+              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3">
+                  Canonical Tournament Series Registry ({genderSeries.length})
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 uppercase text-slate-500">
+                        <th className="py-2 px-3 text-left">Canonical Title</th>
+                        <th className="py-2 px-2 text-center">Seasons Logged</th>
+                        <th className="py-2 px-3 text-left">Linked Aliases</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {genderSeries.length === 0 ? (
+                        <tr>
+                          <td colSpan={3} className="py-4 text-center text-slate-500">
+                            Series populate automatically as you add or import schedule tournaments.
+                          </td>
+                        </tr>
+                      ) : (
+                        genderSeries.map((s) => (
+                          <tr key={s.id} className="hover:bg-slate-50">
+                            <td className="py-2 px-3 font-bold text-slate-900">{s.title}</td>
+                            <td className="py-2 px-2 text-center font-bold text-emerald-900">
+                              {seriesUsageCounts[s.id] || 0}
+                            </td>
+                            <td className="py-2 px-3 text-slate-500">
+                              {(s.aliases || []).join(', ')}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}
 
-      {/* SUB-VIEW B: COURSE & TEE-SET REGISTRY */}
+      {/* ================================================================= */}
+      {/* COURSES & TEES SUB-SECTION                                        */}
+      {/* ================================================================= */}
       {masterSection === 'courses' && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-5">
-          <div>
-            <h2 className="text-base font-extrabold text-slate-900">
-              Shared Course &amp; Tee-Set Par Registry
-            </h2>
-            <p className="text-xs text-slate-500">
-              Stores separate Men&apos;s and Women&apos;s course par and yardages for accurate +/- Par math.
-            </p>
-          </div>
-
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -2364,305 +3144,611 @@ function MasterDataSection({
                 womenYardage: ''
               });
             }}
-            className="grid grid-cols-1 sm:grid-cols-6 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200"
+            className="lg:col-span-4 bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3"
           >
-            <input
-              type="text"
-              required
-              placeholder="Course Name *"
-              value={courseForm.name}
-              onChange={(e) => setCourseForm({ ...courseForm, name: e.target.value })}
-              className="sm:col-span-2 text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
-            />
-            <input
-              type="text"
-              placeholder="City, State"
-              value={courseForm.city}
-              onChange={(e) => setCourseForm({ ...courseForm, city: e.target.value })}
-              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
-            />
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] font-bold text-slate-500">M Par:</span>
+            <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-900">
+              Add Course &amp; Tee-Set Profile
+            </h2>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Course Name *</label>
               <input
-                type="number"
-                value={courseForm.menPar}
-                onChange={(e) => setCourseForm({ ...courseForm, menPar: e.target.value })}
-                className="w-14 text-xs border border-slate-300 rounded px-2 py-2 bg-white"
-              />
-              <input
-                type="number"
-                placeholder="Yds"
-                value={courseForm.menYardage}
-                onChange={(e) => setCourseForm({ ...courseForm, menYardage: e.target.value })}
-                className="w-20 text-xs border border-slate-300 rounded px-2 py-2 bg-white"
+                type="text"
+                required
+                value={courseForm.name}
+                onChange={(e) => setCourseForm({ ...courseForm, name: e.target.value })}
+                placeholder="e.g., Hanover Country Club"
+                className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
               />
             </div>
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] font-bold text-slate-500">W Par:</span>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">City, State</label>
               <input
-                type="number"
-                value={courseForm.womenPar}
-                onChange={(e) => setCourseForm({ ...courseForm, womenPar: e.target.value })}
-                className="w-14 text-xs border border-slate-300 rounded px-2 py-2 bg-white"
+                type="text"
+                value={courseForm.city}
+                onChange={(e) => setCourseForm({ ...courseForm, city: e.target.value })}
+                placeholder="Abbottstown, PA"
+                className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
               />
-              <input
-                type="number"
-                placeholder="Yds"
-                value={courseForm.womenYardage}
-                onChange={(e) => setCourseForm({ ...courseForm, womenYardage: e.target.value })}
-                className="w-20 text-xs border border-slate-300 rounded px-2 py-2 bg-white"
-              />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Men&apos;s Par</label>
+                <input
+                  type="number"
+                  value={courseForm.menPar}
+                  onChange={(e) => setCourseForm({ ...courseForm, menPar: e.target.value })}
+                  className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Men&apos;s Yardage
+                </label>
+                <input
+                  type="number"
+                  placeholder="6580"
+                  value={courseForm.menYardage}
+                  onChange={(e) => setCourseForm({ ...courseForm, menYardage: e.target.value })}
+                  className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Women&apos;s Par
+                </label>
+                <input
+                  type="number"
+                  value={courseForm.womenPar}
+                  onChange={(e) => setCourseForm({ ...courseForm, womenPar: e.target.value })}
+                  className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Women&apos;s Yardage
+                </label>
+                <input
+                  type="number"
+                  placeholder="5810"
+                  value={courseForm.womenYardage}
+                  onChange={(e) => setCourseForm({ ...courseForm, womenYardage: e.target.value })}
+                  className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
             </div>
             <button
               type="submit"
-              className="bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold rounded px-3 py-2 inline-flex items-center justify-center gap-1 cursor-pointer"
+              className="w-full bg-emerald-900 hover:bg-emerald-800 text-white font-bold text-sm py-2.5 rounded-md transition cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" /> Save Course
+              Save Course Profile
             </button>
           </form>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {courses.map((c) => (
-              <div key={c.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-                <div className="font-extrabold text-slate-900 text-sm">{c.name}</div>
-                <div className="text-xs text-slate-500">{c.city || 'Location N/A'}</div>
-                <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
-                  <span className="font-bold text-emerald-900">
-                    Men: Par {c.menPar} {c.menYardage ? `(${c.menYardage} yds)` : ''}
-                  </span>
-                  <span className="font-bold text-amber-800">
-                    Women: Par {c.womenPar} {c.womenYardage ? `(${c.womenYardage} yds)` : ''}
-                  </span>
-                </div>
-              </div>
-            ))}
+          <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-900 mb-4">
+              Shared Course &amp; Tee-Set Registry ({courses.length})
+            </h2>
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 uppercase text-slate-500">
+                  <th className="py-2 px-3 text-left">Course</th>
+                  <th className="py-2 px-3 text-left">Location</th>
+                  <th className="py-2 px-3 text-center">Men&apos;s Par / Yds</th>
+                  <th className="py-2 px-3 text-center">Women&apos;s Par / Yds</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {courses.map((c) => (
+                  <tr key={c.id} className="hover:bg-slate-50">
+                    <td className="py-2.5 px-3 font-bold text-slate-900">{c.name}</td>
+                    <td className="py-2.5 px-3 text-slate-600">{c.city || '—'}</td>
+                    <td className="py-2.5 px-3 text-center font-bold text-emerald-900">
+                      Par {c.menPar} {c.menYardage ? `(${c.menYardage} yds)` : ''}
+                    </td>
+                    <td className="py-2.5 px-3 text-center font-bold text-amber-800">
+                      Par {c.womenPar} {c.womenYardage ? `(${c.womenYardage} yds)` : ''}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
 
-      {/* SUB-VIEW C: TOURNAMENT SCHEDULE */}
-      {masterSection === 'schedule' && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* ================================================================= */}
+      {/* SEASONS SUB-SECTION                                               */}
+      {/* ================================================================= */}
+      {masterSection === 'seasons' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleSeasonSubmit}
+            className="lg:col-span-4 bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3"
+          >
+            <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-900">
+              Add Season
+            </h2>
             <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-extrabold text-slate-900">
-                  {gender === 'M' ? "Men's Golf" : "Women's Golf"} Tournament Schedule
-                </h2>
-                <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-950 border border-emerald-300">
-                  {activeSeasonLabel}
-                  {termFilter !== 'ALL' ? ` • ${termFilter}` : ''}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                All events default to tournament stroke play. Add single tournaments or bulk-paste from Google Sheets.
-              </p>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Season ID (e.g., 2027-28) *
+              </label>
+              <input
+                type="text"
+                value={newSeasonId}
+                onChange={(e) => setNewSeasonId(e.target.value)}
+                placeholder="2027-28"
+                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+              />
             </div>
             <button
-              type="button"
-              onClick={() => setShowBulkSchedule((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-xs font-extrabold px-3 py-2 rounded-lg transition cursor-pointer"
+              type="submit"
+              className="w-full bg-emerald-900 hover:bg-emerald-800 text-white font-bold text-sm py-2.5 rounded-md transition cursor-pointer"
             >
-              <Upload className="w-3.5 h-3.5" />
-              {showBulkSchedule
-                ? 'Hide Bulk Schedule Importer'
-                : 'Bulk Import Schedule (Sheets / CSV)'}
+              Save Season
             </button>
-          </div>
+          </form>
 
-          {/* BULK SCHEDULE IMPORTER DRAWER */}
-          {showBulkSchedule && (
-            <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-950">
-                    Bulk Paste {gender === 'M' ? "Men's" : "Women's"} Schedule from Google Sheets / CSV
-                  </h3>
-                  <p className="text-[11px] text-emerald-800">
-                    Columns: <code className="bg-white px-1 rounded">Date (M/D/YYYY or YYYY-MM-DD)</code>{' '}
-                    &bull; <code className="bg-white px-1 rounded">Tournament Name</code> &bull;{' '}
-                    <code className="bg-white px-1 rounded">Course Name</code> &bull;{' '}
-                    <code className="bg-white px-1 rounded">Term (Fall/Spring, auto-inferred if blank)</code>{' '}
-                    &bull; <code className="bg-white px-1 rounded">Team Finish</code> &bull;{' '}
-                    <code className="bg-white px-1 rounded">Total Teams</code>
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-bold text-emerald-900">Target Season:</span>
-                  <select
-                    value={bulkScheduleSeason}
-                    onChange={(e) => setBulkScheduleSeason(e.target.value)}
-                    className="text-xs font-bold border border-emerald-300 rounded px-2.5 py-1.5 bg-white text-emerald-950"
-                  >
-                    {seasons.map((s) => (
+          <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-900 mb-4">
+              Configured Seasons
+            </h2>
+            <table className="w-full text-sm border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                  <th className="py-2 px-3 text-left">Season</th>
+                  <th className="py-2 px-3 text-left">Academic Splits</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {seasons.map((s) => (
+                  <tr key={s.seasonId}>
+                    <td className="py-2.5 px-3 font-bold text-slate-900">{s.label}</td>
+                    <td className="py-2.5 px-3 text-xs text-slate-600">Fall &amp; Spring</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODALS: FUZZY ROSTER, FUZZY SCHEDULE, CARRY-OVER, MERGE           */}
+      {/* ================================================================= */}
+      {pendingPasteQueue && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-3xl w-full p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-emerald-950">
+                  Confirm Cross-Season Athlete Matches ({selectedSeason})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Review probable returning golfers before saving to prevent duplicate career IDs.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingPasteQueue(null)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 uppercase text-slate-500">
+                    <th className="py-2 px-2 text-left">Pasted Name</th>
+                    <th className="py-2 px-2 text-center">Class</th>
+                    <th className="py-2 px-2 text-left">Identity Resolution</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pendingPasteQueue.map((row, idx) => (
+                    <tr key={row.key}>
+                      <td className="py-2 px-2 font-bold text-slate-900">{row.name}</td>
+                      <td className="py-2 px-2 text-center text-slate-600">
+                        {row.classYear || '—'}
+                      </td>
+                      <td className="py-2 px-2">
+                        <select
+                          value={row.linkToAthleteId}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPendingPasteQueue((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, linkToAthleteId: val } : item
+                              )
+                            );
+                          }}
+                          className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                        >
+                          <option value="">Create New Career Athlete ({row.name})</option>
+                          {genderRoster.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              Link to {a.name} ({(a.seasons || []).join(', ')})
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+              <button
+                type="button"
+                onClick={() => setPendingPasteQueue(null)}
+                className="px-3.5 py-2 rounded-md text-xs font-bold bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onCommitBulkRoster(pendingPasteQueue);
+                  setPendingPasteQueue(null);
+                  setBulkLines('');
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-bold bg-emerald-900 hover:bg-emerald-800 text-white cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Confirm &amp; Import Roster
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingScheduleQueue && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-3xl w-full p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-emerald-950">
+                  Confirm Canonical Tournament Series ({selectedSeason})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Link recurring tournaments to existing career series.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingScheduleQueue(null)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 uppercase text-slate-500">
+                    <th className="py-2 px-2 text-left">Date</th>
+                    <th className="py-2 px-2 text-left">Pasted Tournament</th>
+                    <th className="py-2 px-2 text-left">Canonical Series</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pendingScheduleQueue.map((row, idx) => (
+                    <tr key={row.key}>
+                      <td className="py-2 px-2 text-slate-600">{row.startDate || 'TBD'}</td>
+                      <td className="py-2 px-2 font-bold text-slate-900">{row.name}</td>
+                      <td className="py-2 px-2">
+                        <select
+                          value={row.linkToSeriesId}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPendingScheduleQueue((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, linkToSeriesId: val } : item
+                              )
+                            );
+                          }}
+                          className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                        >
+                          <option value="">
+                            Create New Series: {row.canonicalTitle || row.name}
+                          </option>
+                          {genderSeries.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              Link to: {s.title}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+              <button
+                type="button"
+                onClick={() => setPendingScheduleQueue(null)}
+                className="px-3.5 py-2 rounded-md text-xs font-bold bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const queueSnapshot = [...pendingScheduleQueue];
+                  setPendingScheduleQueue(null);
+                  setBulkScheduleLines('');
+                  await onCommitBulkSchedule(queueSnapshot);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-bold bg-emerald-900 hover:bg-emerald-800 text-white cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Confirm &amp; Import Schedule
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showCarryOverModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-xl w-full p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-extrabold text-emerald-950">
+                Carry Over Returning Golfers to {selectedSeason}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowCarryOverModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-700">From Season:</span>
+                <select
+                  value={carryOverSourceSeason}
+                  onChange={(e) => {
+                    const nextSrc = e.target.value;
+                    setCarryOverSourceSeason(nextSrc);
+                    const nextIds = genderRoster
+                      .filter(
+                        (w) =>
+                          Array.isArray(w.seasons) &&
+                          w.seasons.includes(nextSrc) &&
+                          !(w.seasons || []).includes(selectedSeason)
+                      )
+                      .map((w) => w.id);
+                    setCarryOverSelectedIds(nextIds);
+                  }}
+                  className="rounded border border-slate-300 px-2.5 py-1 font-bold"
+                >
+                  {seasons
+                    .filter((s) => s.seasonId !== selectedSeason)
+                    .map((s) => (
                       <option key={s.seasonId} value={s.seasonId}>
                         {s.label}
                       </option>
                     ))}
-                  </select>
-                </div>
+                </select>
               </div>
+              <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={carryOverBumpClass}
+                  onChange={(e) => setCarryOverBumpClass(e.target.checked)}
+                />
+                Advance Class Year (Fr. &rarr; So., etc.)
+              </label>
+            </div>
 
-              <textarea
-                rows={5}
-                value={bulkScheduleText}
-                onChange={(e) => {
-                  setBulkScheduleText(e.target.value);
-                  parseSchedulePaste(e.target.value);
-                }}
-                placeholder={`Paste tab-separated schedule rows:\n9/12/2026\tGettysburg Fall Invitational\tHanover Country Club\tFALL\t2nd\t14\n4/18/2027\tCentennial Conference Championship\tWaynesboro Country Club\tSPRING\t1st\t7`}
-                className="w-full text-xs font-mono border border-emerald-300 rounded-lg p-3 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-700"
-              />
-
-              {bulkSchedulePreview.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold text-emerald-950">
-                      Parsed {bulkSchedulePreview.length} {gender === 'M' ? "Men's" : "Women's"} Tournaments Ready to Commit
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBulkScheduleText('');
-                          setBulkSchedulePreview([]);
-                        }}
-                        className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2 py-1 cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onBulkImportSchedule(bulkSchedulePreview, bulkScheduleSeason);
-                          setBulkScheduleText('');
-                          setBulkSchedulePreview([]);
-                          setShowBulkSchedule(false);
-                        }}
-                        className="bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold px-4 py-1.5 rounded-lg shadow-sm cursor-pointer"
-                      >
-                        Commit {bulkSchedulePreview.length} Events to Firestore
-                      </button>
-                    </div>
-                  </div>
-                  <div className="max-h-44 overflow-y-auto border border-emerald-200 rounded-lg bg-white">
-                    <table className="w-full text-[11px] text-left">
-                      <thead className="bg-emerald-950 text-white uppercase">
-                        <tr>
-                          <th className="py-1.5 px-2.5">Date</th>
-                          <th className="py-1.5 px-2.5">Tournament</th>
-                          <th className="py-1.5 px-2.5">Course</th>
-                          <th className="py-1.5 px-2.5">Term</th>
-                          <th className="py-1.5 px-2.5">Finish</th>
-                          <th className="py-1.5 px-2.5">Teams</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {bulkSchedulePreview.map((r, i) => (
-                          <tr key={i}>
-                            <td className="py-1.5 px-2.5">
-                              {r.startDate ? formatDateMDYYYY(r.startDate) : 'TBD'}
-                            </td>
-                            <td className="py-1.5 px-2.5 font-bold text-slate-900">{r.name}</td>
-                            <td className="py-1.5 px-2.5">{r.courseName || 'Default'}</td>
-                            <td className="py-1.5 px-2.5 font-semibold">{r.term}</td>
-                            <td className="py-1.5 px-2.5">{r.teamPlace || '—'}</td>
-                            <td className="py-1.5 px-2.5">{r.totalTeams || '—'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+            <div className="overflow-y-auto flex-1 border border-slate-200 rounded-lg divide-y divide-slate-100">
+              {availableCarryOverWrestlers.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  No additional golfers available from {carryOverSourceSeason}.
                 </div>
+              ) : (
+                availableCarryOverWrestlers.map((w) => {
+                  const checked = carryOverSelectedIds.includes(w.id);
+                  return (
+                    <label
+                      key={w.id}
+                      className="flex items-center justify-between px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setCarryOverSelectedIds((prev) => [...prev, w.id]);
+                            } else {
+                              setCarryOverSelectedIds((prev) => prev.filter((id) => id !== w.id));
+                            }
+                          }}
+                        />
+                        <strong className="text-slate-900">{w.name}</strong>
+                      </span>
+                      <span className="text-slate-500">{w.classYear || '—'}</span>
+                    </label>
+                  );
+                })
               )}
             </div>
-          )}
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              onAddTournament(trnForm);
-              setTrnForm({ ...trnForm, name: '', startDate: '', teamPlace: '', totalTeams: '' });
-            }}
-            className="grid grid-cols-1 sm:grid-cols-6 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200"
-          >
-            <input
-              type="text"
-              required
-              placeholder="Tournament Name *"
-              value={trnForm.name}
-              onChange={(e) => setTrnForm({ ...trnForm, name: e.target.value })}
-              className="sm:col-span-2 text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
-            />
-            <input
-              type="date"
-              value={trnForm.startDate}
-              onChange={(e) => setTrnForm({ ...trnForm, startDate: e.target.value })}
-              className="text-xs border border-slate-300 rounded px-2 py-2 bg-white"
-            />
-            <select
-              value={trnForm.term}
-              onChange={(e) => setTrnForm({ ...trnForm, term: e.target.value })}
-              className="text-xs border border-slate-300 rounded px-2 py-2 bg-white"
-            >
-              <option value="FALL">Fall</option>
-              <option value="SPRING">Spring</option>
-            </select>
-            <select
-              value={trnForm.courseId}
-              onChange={(e) => setTrnForm({ ...trnForm, courseId: e.target.value })}
-              className="text-xs border border-slate-300 rounded px-2 py-2 bg-white"
-            >
-              {courses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="submit"
-              className="bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold rounded px-3 py-2 inline-flex items-center justify-center gap-1 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Tournament
-            </button>
-          </form>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowCarryOverModal(false)}
+                className="px-3.5 py-2 rounded-md text-xs font-bold bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!carryOverSelectedIds.length}
+                onClick={async () => {
+                  await onCarryOverReturners(carryOverSelectedIds, carryOverBumpClass);
+                  setShowCarryOverModal(false);
+                }}
+                className="px-4 py-2 rounded-md text-xs font-bold bg-emerald-900 hover:bg-emerald-800 disabled:opacity-40 text-white cursor-pointer"
+              >
+                Carry Over {carryOverSelectedIds.length} Golfers
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
-          <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-            {seasonComps.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">
-                No {gender === 'M' ? "Men's" : "Women's"} tournaments scheduled for{' '}
-                <strong>{activeSeasonLabel}</strong> yet.
+      {showMergeModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-extrabold text-emerald-950">
+                Merge Duplicate Athlete
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowMergeModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Keep Primary Profile</label>
+                <select
+                  value={mergePrimaryId}
+                  onChange={(e) => setMergePrimaryId(e.target.value)}
+                  className="w-full rounded border border-slate-300 px-2.5 py-2"
+                >
+                  {genderRoster.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} ({(a.seasons || []).join(', ')})
+                    </option>
+                  ))}
+                </select>
               </div>
-            ) : (
-              seasonComps.map((t) => {
-                const crs = courses.find((c) => c.id === t.courseId);
-                return (
-                  <div key={t.id} className="p-3 flex items-center justify-between text-xs bg-white hover:bg-slate-50">
-                    <div>
-                      <div className="font-bold text-slate-900">{t.name}</div>
-                      <div className="text-slate-500">
-                        {formatDateMDYYYY(t.startDate) || 'Date TBD'} &bull; {t.term} &bull;{' '}
-                        {crs?.name || 'Course TBD'}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-extrabold text-emerald-900 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded">
-                        Finish: {t.teamPlace || 'TBD'}
-                        {t.totalTeams ? ` / ${t.totalTeams}` : ''}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteTournament(t.id)}
-                        className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer"
-                        title="Remove tournament"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Merge &amp; Remove Duplicate
+                </label>
+                <select
+                  value={mergeDuplicateId}
+                  onChange={(e) => setMergeDuplicateId(e.target.value)}
+                  className="w-full rounded border border-slate-300 px-2.5 py-2"
+                >
+                  {genderRoster.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} ({(a.seasons || []).join(', ')})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowMergeModal(false)}
+                className="px-3.5 py-2 rounded-md text-xs font-bold bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!mergePrimaryId || !mergeDuplicateId || mergePrimaryId === mergeDuplicateId}
+                onClick={async () => {
+                  await onMergeAthletes(mergePrimaryId, mergeDuplicateId);
+                  setShowMergeModal(false);
+                }}
+                className="px-4 py-2 rounded-md text-xs font-bold bg-emerald-900 hover:bg-emerald-800 disabled:opacity-40 text-white cursor-pointer"
+              >
+                Merge Profiles
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showSeriesMergeModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-extrabold text-emerald-950">
+                Merge Tournament Series
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowSeriesMergeModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Keep Canonical Series</label>
+                <select
+                  value={seriesPrimaryId}
+                  onChange={(e) => setSeriesPrimaryId(e.target.value)}
+                  className="w-full rounded border border-slate-300 px-2.5 py-2"
+                >
+                  {genderSeries.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Merge Variant Series Into Primary
+                </label>
+                <select
+                  value={seriesDuplicateId}
+                  onChange={(e) => setSeriesDuplicateId(e.target.value)}
+                  className="w-full rounded border border-slate-300 px-2.5 py-2"
+                >
+                  {genderSeries.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowSeriesMergeModal(false)}
+                className="px-3.5 py-2 rounded-md text-xs font-bold bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={
+                  !seriesPrimaryId || !seriesDuplicateId || seriesPrimaryId === seriesDuplicateId
+                }
+                onClick={async () => {
+                  await onMergeSeries(seriesPrimaryId, seriesDuplicateId);
+                  setShowSeriesMergeModal(false);
+                }}
+                className="px-4 py-2 rounded-md text-xs font-bold bg-emerald-900 hover:bg-emerald-800 disabled:opacity-40 text-white cursor-pointer"
+              >
+                Merge Series
+              </button>
+            </div>
           </div>
         </div>
       )}
