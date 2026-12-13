@@ -538,6 +538,194 @@ export default function App() {
     );
   };
 
+  // --- BULK ROSTER IMPORTER (Tab-separated / CSV from Google Sheets or SIDEARM) ---
+  const handleBulkImportRoster = async (parsedRows, targetSeason) => {
+    if (!parsedRows || parsedRows.length === 0) return;
+    const seasonTag = targetSeason || (selectedSeason === 'ALL' ? '2026-27' : selectedSeason);
+
+    const updatedRoster = [...roster];
+    const toPersist = [];
+    let addedCount = 0;
+    let updatedCount = 0;
+
+    parsedRows.forEach((row, idx) => {
+      const cleanName = (row.name || '').trim().replace(/\s+/g, ' ');
+      if (!cleanName) return;
+
+      // Match existing athlete in same gender by canonical name or alias
+      const existingIndex = updatedRoster.findIndex(
+        (p) =>
+          p.gender === gender &&
+          (p.name.toLowerCase() === cleanName.toLowerCase() ||
+            (p.aliases || []).some((al) => al.toLowerCase() === cleanName.toLowerCase()))
+      );
+
+      if (existingIndex >= 0) {
+        const existing = updatedRoster[existingIndex];
+        const mergedSeasons = Array.from(new Set([...(existing.seasons || []), seasonTag]));
+        const mergedRecord = {
+          ...existing,
+          classYear: row.classYear || existing.classYear,
+          hometown: row.hometown || existing.hometown,
+          highSchool: row.highSchool || existing.highSchool,
+          major: row.major || existing.major,
+          pronunciation: row.pronunciation || existing.pronunciation,
+          seasons: mergedSeasons,
+          active: true
+        };
+        updatedRoster[existingIndex] = mergedRecord;
+        toPersist.push(mergedRecord);
+        updatedCount += 1;
+      } else {
+        const newEntry = {
+          id: `plr-${gender.toLowerCase()}-${Date.now()}-${idx}`,
+          gender,
+          name: cleanName,
+          classYear: row.classYear || 'Fr.',
+          hometown: row.hometown || '',
+          highSchool: row.highSchool || '',
+          major: row.major || '',
+          pronunciation: row.pronunciation || '',
+          seasons: [seasonTag],
+          aliases: buildNameAliases(cleanName),
+          active: true
+        };
+        updatedRoster.push(newEntry);
+        toPersist.push(newEntry);
+        addedCount += 1;
+      }
+    });
+
+    setRoster(updatedRoster);
+
+    if (!db) {
+      setStatusBanner(
+        `Bulk roster imported locally: ${addedCount} added, ${updatedCount} updated (Firestore offline).`
+      );
+      return;
+    }
+
+    try {
+      await ensureSignedIn();
+      await withTimeout(
+        Promise.all(
+          toPersist.map((item) => setDoc(doc(db, GOLF_COLLECTIONS.roster, item.id), item))
+        ),
+        10000
+      );
+      setCloudStatus('synced');
+      setCloudDetail(`Bulk wrote ${toPersist.length} roster records to ${GOLF_COLLECTIONS.roster}.`);
+      setStatusBanner(
+        `Bulk roster synced to Firestore: ${addedCount} added, ${updatedCount} updated for ${seasonTag}.`
+      );
+    } catch (err) {
+      const detail = formatCloudError(err);
+      setCloudStatus('error');
+      setCloudDetail(`Bulk roster write failed: ${detail}`);
+      setStatusBanner(
+        `Imported locally (${addedCount} added, ${updatedCount} updated), but Firestore sync failed: ${detail}`
+      );
+    }
+  };
+
+  // --- BULK SCHEDULE IMPORTER (Tab-separated / CSV from Google Sheets) ---
+  const handleBulkImportSchedule = async (parsedRows, targetSeason) => {
+    if (!parsedRows || parsedRows.length === 0) return;
+    const seasonTag = targetSeason || (selectedSeason === 'ALL' ? '2026-27' : selectedSeason);
+
+    const updatedTournaments = [...tournaments];
+    const toPersist = [];
+    let addedCount = 0;
+    let updatedCount = 0;
+
+    parsedRows.forEach((row, idx) => {
+      const cleanName = (row.name || '').trim().replace(/\s+/g, ' ');
+      if (!cleanName) return;
+
+      // Resolve course by name match if provided
+      const matchedCourse = row.courseName
+        ? courses.find((c) =>
+            c.name.toLowerCase().includes(row.courseName.trim().toLowerCase()) ||
+            row.courseName.trim().toLowerCase().includes(c.name.toLowerCase())
+          )
+        : null;
+
+      // Match existing tournament by gender + season + name
+      const existingIndex = updatedTournaments.findIndex(
+        (t) =>
+          t.gender === gender &&
+          t.season === seasonTag &&
+          t.name.toLowerCase() === cleanName.toLowerCase()
+      );
+
+      if (existingIndex >= 0) {
+        const existing = updatedTournaments[existingIndex];
+        const merged = {
+          ...existing,
+          term: row.term || existing.term,
+          startDate: row.startDate || existing.startDate,
+          endDate: row.endDate || row.startDate || existing.endDate,
+          courseId: matchedCourse?.id || existing.courseId,
+          teamPlace: row.teamPlace || existing.teamPlace,
+          totalTeams: row.totalTeams ? Number(row.totalTeams) : existing.totalTeams
+        };
+        updatedTournaments[existingIndex] = merged;
+        toPersist.push(merged);
+        updatedCount += 1;
+      } else {
+        const newTrn = {
+          id: `trn-${gender.toLowerCase()}-${Date.now()}-${idx}`,
+          gender,
+          season: seasonTag,
+          term: row.term || 'FALL',
+          name: cleanName,
+          startDate: row.startDate || '',
+          endDate: row.endDate || row.startDate || '',
+          courseId: matchedCourse?.id || courses[0]?.id || '',
+          format: 'stroke',
+          teamPlace: row.teamPlace || '',
+          totalTeams: Number(row.totalTeams) || 0
+        };
+        updatedTournaments.push(newTrn);
+        toPersist.push(newTrn);
+        addedCount += 1;
+      }
+    });
+
+    setTournaments(updatedTournaments);
+
+    if (!db) {
+      setStatusBanner(
+        `Bulk schedule imported locally: ${addedCount} added, ${updatedCount} updated (Firestore offline).`
+      );
+      return;
+    }
+
+    try {
+      await ensureSignedIn();
+      await withTimeout(
+        Promise.all(
+          toPersist.map((item) => setDoc(doc(db, GOLF_COLLECTIONS.tournaments, item.id), item))
+        ),
+        10000
+      );
+      setCloudStatus('synced');
+      setCloudDetail(
+        `Bulk wrote ${toPersist.length} tournament records to ${GOLF_COLLECTIONS.tournaments}.`
+      );
+      setStatusBanner(
+        `Bulk schedule synced to Firestore: ${addedCount} added, ${updatedCount} updated for ${seasonTag}.`
+      );
+    } catch (err) {
+      const detail = formatCloudError(err);
+      setCloudStatus('error');
+      setCloudDetail(`Bulk schedule write failed: ${detail}`);
+      setStatusBanner(
+        `Imported locally (${addedCount} added, ${updatedCount} updated), but Firestore sync failed: ${detail}`
+      );
+    }
+  };
+
   const handleDeletePlayer = async (id) => {
     setRoster((prev) => prev.filter((p) => p.id !== id));
     setConfirmDeleteId(null);
@@ -968,9 +1156,11 @@ export default function App() {
             confirmDeleteId={confirmDeleteId}
             setConfirmDeleteId={setConfirmDeleteId}
             onAddPlayer={handleAddPlayer}
+            onBulkImportRoster={handleBulkImportRoster}
             onDeletePlayer={handleDeletePlayer}
             onAddCourse={handleAddCourse}
             onAddTournament={handleAddTournament}
+            onBulkImportSchedule={handleBulkImportSchedule}
           />
         ) : activePillar === 'ingest' ? (
           <TournamentIngestionSection
@@ -1296,9 +1486,11 @@ function MasterDataSection({
   confirmDeleteId,
   setConfirmDeleteId,
   onAddPlayer,
+  onBulkImportRoster,
   onDeletePlayer,
   onAddCourse,
-  onAddTournament
+  onAddTournament,
+  onBulkImportSchedule
 }) {
   const [playerForm, setPlayerForm] = useState({
     name: '',
@@ -1308,6 +1500,22 @@ function MasterDataSection({
     major: '',
     pronunciation: ''
   });
+
+  // --- BULK ROSTER IMPORTER STATE ---
+  const [showBulkRoster, setShowBulkRoster] = useState(false);
+  const [bulkRosterText, setBulkRosterText] = useState('');
+  const [bulkRosterSeason, setBulkRosterSeason] = useState(
+    selectedSeason === 'ALL' ? '2026-27' : selectedSeason
+  );
+  const [bulkRosterPreview, setBulkRosterPreview] = useState([]);
+
+  // --- BULK SCHEDULE IMPORTER STATE ---
+  const [showBulkSchedule, setShowBulkSchedule] = useState(false);
+  const [bulkScheduleText, setBulkScheduleText] = useState('');
+  const [bulkScheduleSeason, setBulkScheduleSeason] = useState(
+    selectedSeason === 'ALL' ? '2026-27' : selectedSeason
+  );
+  const [bulkSchedulePreview, setBulkSchedulePreview] = useState([]);
 
   const [courseForm, setCourseForm] = useState({
     name: '',
@@ -1327,6 +1535,155 @@ function MasterDataSection({
     teamPlace: '',
     totalTeams: ''
   });
+
+  // Helper: split line by tab first (Google Sheets copy-paste), falling back to CSV
+  const splitDelimitedLine = (line) => {
+    if (line.includes('\t')) {
+      return line.split('\t').map((c) => c.trim().replace(/^"|"$/g, ''));
+    }
+    return line.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/).map((c) => c.trim().replace(/^"|"$/g, ''));
+  };
+
+  // Parse pasted Roster lines (Name | Class | Hometown | High School | Major | Pronunciation)
+  const parseRosterPaste = (rawText) => {
+    const lines = rawText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) {
+      setBulkRosterPreview([]);
+      return;
+    }
+
+    const firstCols = splitDelimitedLine(lines[0]).map((c) => c.toLowerCase());
+    const hasHeader =
+      firstCols.some((c) => c === 'name' || c === 'player' || c === 'student-athlete') ||
+      firstCols.some((c) => c.includes('hometown') || c.includes('class'));
+
+    let colIdx = { name: 0, classYear: 1, hometown: 2, highSchool: 3, major: 4, pronunciation: 5 };
+    const dataLines = hasHeader ? lines.slice(1) : lines;
+
+    if (hasHeader) {
+      const findCol = (keys) => firstCols.findIndex((h) => keys.some((k) => h.includes(k)));
+      const nIdx = findCol(['name', 'player', 'athlete']);
+      const cIdx = findCol(['cl', 'class', 'yr', 'year']);
+      const hIdx = findCol(['hometown', 'home']);
+      const hsIdx = findCol(['high school', 'school', 'hs']);
+      const mIdx = findCol(['major']);
+      const pIdx = findCol(['pronun']);
+      colIdx = {
+        name: nIdx >= 0 ? nIdx : 0,
+        classYear: cIdx >= 0 ? cIdx : 1,
+        hometown: hIdx >= 0 ? hIdx : 2,
+        highSchool: hsIdx >= 0 ? hsIdx : 3,
+        major: mIdx >= 0 ? mIdx : 4,
+        pronunciation: pIdx >= 0 ? pIdx : 5
+      };
+    }
+
+    const parsed = dataLines
+      .map((line) => {
+        const cols = splitDelimitedLine(line);
+        const name = (cols[colIdx.name] || '').trim();
+        if (!name) return null;
+        return {
+          name,
+          classYear: (cols[colIdx.classYear] || 'Fr.').trim() || 'Fr.',
+          hometown: (cols[colIdx.hometown] || '').trim(),
+          highSchool: (cols[colIdx.highSchool] || '').trim(),
+          major: (cols[colIdx.major] || '').trim(),
+          pronunciation: (cols[colIdx.pronunciation] || '').trim()
+        };
+      })
+      .filter(Boolean);
+
+    setBulkRosterPreview(parsed);
+  };
+
+  // Normalize flexible date inputs ("9/12/2026" or "2026-09-12") to YYYY-MM-DD and infer FALL/SPRING
+  const normalizeScheduleDateAndTerm = (rawDate = '', rawTerm = '') => {
+    let isoDate = '';
+    const trimmed = rawDate.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      isoDate = trimmed;
+    } else if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(trimmed)) {
+      const [m, d, yRaw] = trimmed.split('/');
+      const year = yRaw.length === 2 ? `20${yRaw}` : yRaw;
+      isoDate = `${year}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+    }
+
+    let term = rawTerm.trim().toUpperCase();
+    if (term !== 'FALL' && term !== 'SPRING') {
+      if (isoDate) {
+        const month = Number(isoDate.split('-')[1]);
+        term = month >= 7 && month <= 12 ? 'FALL' : 'SPRING';
+      } else {
+        term = 'FALL';
+      }
+    }
+
+    return { isoDate, term };
+  };
+
+  // Parse pasted Schedule lines (Date | Tournament Name | Course | Term | Finish | Teams)
+  const parseSchedulePaste = (rawText) => {
+    const lines = rawText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) {
+      setBulkSchedulePreview([]);
+      return;
+    }
+
+    const firstCols = splitDelimitedLine(lines[0]).map((c) => c.toLowerCase());
+    const hasHeader =
+      firstCols.some((c) => c.includes('tournament') || c.includes('event') || c.includes('date')) &&
+      !firstCols.some((c) => /\d{1,2}\/\d{1,2}\/\d{2,4}/.test(c));
+
+    let colIdx = { startDate: 0, name: 1, courseName: 2, term: 3, teamPlace: 4, totalTeams: 5 };
+    const dataLines = hasHeader ? lines.slice(1) : lines;
+
+    if (hasHeader) {
+      const findCol = (keys) => firstCols.findIndex((h) => keys.some((k) => h.includes(k)));
+      const dIdx = findCol(['date', 'start']);
+      const nIdx = findCol(['tournament', 'event', 'meet', 'name']);
+      const cIdx = findCol(['course', 'venue', 'site', 'location']);
+      const tIdx = findCol(['term', 'semester', 'split']);
+      const pIdx = findCol(['finish', 'place', 'result']);
+      const ttIdx = findCol(['teams', 'field']);
+      colIdx = {
+        startDate: dIdx >= 0 ? dIdx : 0,
+        name: nIdx >= 0 ? nIdx : 1,
+        courseName: cIdx >= 0 ? cIdx : 2,
+        term: tIdx >= 0 ? tIdx : 3,
+        teamPlace: pIdx >= 0 ? pIdx : 4,
+        totalTeams: ttIdx >= 0 ? ttIdx : 5
+      };
+    }
+
+    const parsed = dataLines
+      .map((line) => {
+        const cols = splitDelimitedLine(line);
+        const name = (cols[colIdx.name] || '').trim();
+        if (!name) return null;
+        const { isoDate, term } = normalizeScheduleDateAndTerm(
+          cols[colIdx.startDate] || '',
+          cols[colIdx.term] || ''
+        );
+        return {
+          startDate: isoDate,
+          name,
+          courseName: (cols[colIdx.courseName] || '').trim(),
+          term,
+          teamPlace: (cols[colIdx.teamPlace] || '').trim(),
+          totalTeams: (cols[colIdx.totalTeams] || '').trim()
+        };
+      })
+      .filter(Boolean);
+
+    setBulkSchedulePreview(parsed);
+  };
 
   return (
     <div className="space-y-5">
@@ -1360,14 +1717,130 @@ function MasterDataSection({
       {/* SUB-VIEW A: CANONICAL ROSTER */}
       {masterSection === 'roster' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-5">
-          <div>
-            <h2 className="text-base font-extrabold text-slate-900">
-              {gender === 'M' ? "Men's Golf" : "Women's Golf"} Canonical Roster
-            </h2>
-            <p className="text-xs text-slate-500">
-              Strictly partitioned by program. Sorted alphabetically by last name.
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900">
+                {gender === 'M' ? "Men's Golf" : "Women's Golf"} Canonical Roster
+              </h2>
+              <p className="text-xs text-slate-500">
+                Strictly partitioned by program. Sorted alphabetically by last name.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowBulkRoster((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-xs font-extrabold px-3 py-2 rounded-lg transition cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              {showBulkRoster ? 'Hide Bulk Roster Importer' : 'Bulk Import Roster (Sheets / CSV)'}
+            </button>
           </div>
+
+          {/* BULK ROSTER IMPORTER DRAWER */}
+          {showBulkRoster && (
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-950">
+                    Bulk Paste {gender === 'M' ? "Men's" : "Women's"} Roster from Google Sheets / Excel
+                  </h3>
+                  <p className="text-[11px] text-emerald-800">
+                    Columns: <code className="bg-white px-1 rounded">Name</code> &bull;{' '}
+                    <code className="bg-white px-1 rounded">Class</code> &bull;{' '}
+                    <code className="bg-white px-1 rounded">Hometown</code> &bull;{' '}
+                    <code className="bg-white px-1 rounded">High School</code> &bull;{' '}
+                    <code className="bg-white px-1 rounded">Major</code> &bull;{' '}
+                    <code className="bg-white px-1 rounded">Pronunciation</code> (existing golfers automatically merge &amp; add season tag)
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold text-emerald-900">Target Season:</span>
+                  <select
+                    value={bulkRosterSeason}
+                    onChange={(e) => setBulkRosterSeason(e.target.value)}
+                    className="text-xs font-bold border border-emerald-300 rounded px-2.5 py-1.5 bg-white text-emerald-950"
+                  >
+                    {seasons.map((s) => (
+                      <option key={s.seasonId} value={s.seasonId}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <textarea
+                rows={5}
+                value={bulkRosterText}
+                onChange={(e) => {
+                  setBulkRosterText(e.target.value);
+                  parseRosterPaste(e.target.value);
+                }}
+                placeholder={`Paste tab-separated rows from Google Sheets or CSV:\nDaniel Casanta\tSr.\tSouthbury, Conn.\tPomperaug\tBusiness, Organizations & Management\tkuh-SAN-tuh\nPatrick Kilcoyne\tJr.\tBelmont, Mass.\tBelmont Hill\tEconomics\tkill-COYN`}
+                className="w-full text-xs font-mono border border-emerald-300 rounded-lg p-3 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-700"
+              />
+
+              {bulkRosterPreview.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-emerald-950">
+                      Parsed {bulkRosterPreview.length} {gender === 'M' ? "Men's" : "Women's"} Golfers Ready to Commit
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBulkRosterText('');
+                          setBulkRosterPreview([]);
+                        }}
+                        className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2 py-1 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onBulkImportRoster(bulkRosterPreview, bulkRosterSeason);
+                          setBulkRosterText('');
+                          setBulkRosterPreview([]);
+                          setShowBulkRoster(false);
+                        }}
+                        className="bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold px-4 py-1.5 rounded-lg shadow-sm cursor-pointer"
+                      >
+                        Commit {bulkRosterPreview.length} Golfers to Firestore
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-44 overflow-y-auto border border-emerald-200 rounded-lg bg-white">
+                    <table className="w-full text-[11px] text-left">
+                      <thead className="bg-emerald-950 text-white uppercase">
+                        <tr>
+                          <th className="py-1.5 px-2.5">Name</th>
+                          <th className="py-1.5 px-2.5">Cl.</th>
+                          <th className="py-1.5 px-2.5">Hometown</th>
+                          <th className="py-1.5 px-2.5">High School</th>
+                          <th className="py-1.5 px-2.5">Major</th>
+                          <th className="py-1.5 px-2.5">Pronunciation</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {bulkRosterPreview.map((r, i) => (
+                          <tr key={i}>
+                            <td className="py-1.5 px-2.5 font-bold text-slate-900">{r.name}</td>
+                            <td className="py-1.5 px-2.5">{r.classYear}</td>
+                            <td className="py-1.5 px-2.5">{r.hometown || '—'}</td>
+                            <td className="py-1.5 px-2.5">{r.highSchool || '—'}</td>
+                            <td className="py-1.5 px-2.5">{r.major || '—'}</td>
+                            <td className="py-1.5 px-2.5 italic">{r.pronunciation || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <form
             onSubmit={(e) => {
@@ -1609,11 +2082,134 @@ function MasterDataSection({
       {/* SUB-VIEW C: TOURNAMENT SCHEDULE */}
       {masterSection === 'schedule' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-5">
-          <div>
-            <h2 className="text-base font-extrabold text-slate-900">
-              {gender === 'M' ? "Men's Golf" : "Women's Golf"} Tournament Schedule
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900">
+                {gender === 'M' ? "Men's Golf" : "Women's Golf"} Tournament Schedule
+              </h2>
+              <p className="text-xs text-slate-500">
+                Add single events or paste an entire Fall/Spring schedule from Google Sheets.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowBulkSchedule((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-xs font-extrabold px-3 py-2 rounded-lg transition cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              {showBulkSchedule
+                ? 'Hide Bulk Schedule Importer'
+                : 'Bulk Import Schedule (Sheets / CSV)'}
+            </button>
           </div>
+
+          {/* BULK SCHEDULE IMPORTER DRAWER */}
+          {showBulkSchedule && (
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-950">
+                    Bulk Paste {gender === 'M' ? "Men's" : "Women's"} Schedule from Google Sheets / CSV
+                  </h3>
+                  <p className="text-[11px] text-emerald-800">
+                    Columns: <code className="bg-white px-1 rounded">Date (M/D/YYYY or YYYY-MM-DD)</code>{' '}
+                    &bull; <code className="bg-white px-1 rounded">Tournament Name</code> &bull;{' '}
+                    <code className="bg-white px-1 rounded">Course Name</code> &bull;{' '}
+                    <code className="bg-white px-1 rounded">Term (Fall/Spring, auto-inferred if blank)</code>{' '}
+                    &bull; <code className="bg-white px-1 rounded">Team Finish</code> &bull;{' '}
+                    <code className="bg-white px-1 rounded">Total Teams</code>
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold text-emerald-900">Target Season:</span>
+                  <select
+                    value={bulkScheduleSeason}
+                    onChange={(e) => setBulkScheduleSeason(e.target.value)}
+                    className="text-xs font-bold border border-emerald-300 rounded px-2.5 py-1.5 bg-white text-emerald-950"
+                  >
+                    {seasons.map((s) => (
+                      <option key={s.seasonId} value={s.seasonId}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <textarea
+                rows={5}
+                value={bulkScheduleText}
+                onChange={(e) => {
+                  setBulkScheduleText(e.target.value);
+                  parseSchedulePaste(e.target.value);
+                }}
+                placeholder={`Paste tab-separated schedule rows:\n9/12/2026\tGettysburg Fall Invitational\tHanover Country Club\tFALL\t2nd\t14\n4/18/2027\tCentennial Conference Championship\tWaynesboro Country Club\tSPRING\t1st\t7`}
+                className="w-full text-xs font-mono border border-emerald-300 rounded-lg p-3 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-700"
+              />
+
+              {bulkSchedulePreview.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-emerald-950">
+                      Parsed {bulkSchedulePreview.length} {gender === 'M' ? "Men's" : "Women's"} Tournaments Ready to Commit
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBulkScheduleText('');
+                          setBulkSchedulePreview([]);
+                        }}
+                        className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2 py-1 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onBulkImportSchedule(bulkSchedulePreview, bulkScheduleSeason);
+                          setBulkScheduleText('');
+                          setBulkSchedulePreview([]);
+                          setShowBulkSchedule(false);
+                        }}
+                        className="bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold px-4 py-1.5 rounded-lg shadow-sm cursor-pointer"
+                      >
+                        Commit {bulkSchedulePreview.length} Events to Firestore
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-44 overflow-y-auto border border-emerald-200 rounded-lg bg-white">
+                    <table className="w-full text-[11px] text-left">
+                      <thead className="bg-emerald-950 text-white uppercase">
+                        <tr>
+                          <th className="py-1.5 px-2.5">Date</th>
+                          <th className="py-1.5 px-2.5">Tournament</th>
+                          <th className="py-1.5 px-2.5">Course</th>
+                          <th className="py-1.5 px-2.5">Term</th>
+                          <th className="py-1.5 px-2.5">Finish</th>
+                          <th className="py-1.5 px-2.5">Teams</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {bulkSchedulePreview.map((r, i) => (
+                          <tr key={i}>
+                            <td className="py-1.5 px-2.5">
+                              {r.startDate ? formatDateMDYYYY(r.startDate) : 'TBD'}
+                            </td>
+                            <td className="py-1.5 px-2.5 font-bold text-slate-900">{r.name}</td>
+                            <td className="py-1.5 px-2.5">{r.courseName || 'Default'}</td>
+                            <td className="py-1.5 px-2.5 font-semibold">{r.term}</td>
+                            <td className="py-1.5 px-2.5">{r.teamPlace || '—'}</td>
+                            <td className="py-1.5 px-2.5">{r.totalTeams || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <form
             onSubmit={(e) => {
