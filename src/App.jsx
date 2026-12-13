@@ -1531,6 +1531,60 @@ export default function App() {
     );
   };
 
+  // Delete a single committed round document from state and Firestore
+  const handleDeleteSingleRound = async (roundId) => {
+    if (!roundId) return;
+    setRounds((prev) => prev.filter((r) => r.id !== roundId));
+    if (db) {
+      try {
+        await ensureSignedIn();
+        await withTimeout(deleteDoc(doc(db, GOLF_COLLECTIONS.rounds, roundId)), 7000);
+        setCloudStatus('synced');
+        setCloudDetail(`Deleted round document ${roundId} from project golf-records.`);
+      } catch (err) {
+        setCloudStatus('error');
+        setCloudDetail(formatCloudError(err));
+      }
+    }
+    setStatusBanner('Deleted round result.');
+  };
+
+  // Delete all committed rounds belonging to a tournament (e.g., if committed to the wrong event)
+  const handleDeleteTournamentRounds = async (tournamentId, tournamentName = '') => {
+    if (!tournamentId) return;
+    const matchingIds = rounds
+      .filter((r) => r.tournamentId === tournamentId)
+      .map((r) => r.id);
+    if (matchingIds.length === 0) return;
+
+    const idSet = new Set(matchingIds);
+    setRounds((prev) => prev.filter((r) => !idSet.has(r.id)));
+
+    if (db) {
+      try {
+        await ensureSignedIn();
+        await withTimeout(
+          Promise.all(
+            matchingIds.map((rid) => deleteDoc(doc(db, GOLF_COLLECTIONS.rounds, rid)))
+          ),
+          10000
+        );
+        setCloudStatus('synced');
+        setCloudDetail(
+          `Removed ${matchingIds.length} rounds for tournament ${tournamentId} from Firestore.`
+        );
+      } catch (err) {
+        setCloudStatus('error');
+        setCloudDetail(formatCloudError(err));
+      }
+    }
+    setStatusBanner(
+      `Cleared ${matchingIds.length} committed rounds${
+        tournamentName ? ` from ${tournamentName}` : ''
+      }.`
+    );
+  };
+
   const cloudBadgeLabel =
     cloudStatus === 'synced'
       ? `Cloud Synced (${genderRoster.length} / ${allGenderRounds.length})`
@@ -1888,6 +1942,8 @@ export default function App() {
             courses={courses}
             existingRounds={seasonRounds}
             onCommitTournament={commitIngestedTournament}
+            onDeleteRound={handleDeleteSingleRound}
+            onDeleteTournamentRounds={handleDeleteTournamentRounds}
             onGoToSchedule={() => {
               setMasterSection('schedule');
               setActivePillar('master');
@@ -1900,6 +1956,7 @@ export default function App() {
             seasonRounds={seasonRounds}
             genderRoster={genderRoster}
             courses={courses}
+            onDeleteTournamentRounds={handleDeleteTournamentRounds}
           />
         ) : activePillar === 'stats' ? (
           <SeasonCareerCompilerSection
@@ -4058,6 +4115,8 @@ function TournamentIngestionSection({
   courses,
   existingRounds,
   onCommitTournament,
+  onDeleteRound,
+  onDeleteTournamentRounds,
   onGoToSchedule
 }) {
   const [selectedTournamentId, setSelectedTournamentId] = useState(seasonComps[0]?.id || '');
@@ -5445,10 +5504,24 @@ function TournamentIngestionSection({
       {/* EXISTING ROUNDS LOGGED FOR SELECTED TOURNAMENT */}
       {activeTournament && (
         <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3">
-            Already Committed Rounds for {activeTournament.name} (
-            {existingRounds.filter((r) => r.tournamentId === activeTournament.id).length})
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              Already Committed Rounds for {activeTournament.name} (
+              {existingRounds.filter((r) => r.tournamentId === activeTournament.id).length})
+            </h3>
+            {existingRounds.filter((r) => r.tournamentId === activeTournament.id).length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  onDeleteTournamentRounds?.(activeTournament.id, activeTournament.name)
+                }
+                className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 hover:text-rose-900 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2.5 py-1 rounded-md cursor-pointer"
+              >
+                {renderLucideIcon(Trash2, 'h-3.5 w-3.5')}
+                Clear All Tournament Rounds
+              </button>
+            )}
+          </div>
           {existingRounds.filter((r) => r.tournamentId === activeTournament.id).length === 0 ? (
             <p className="text-xs text-slate-500">
               No rounds committed to Firestore for this tournament yet.
@@ -5465,6 +5538,7 @@ function TournamentIngestionSection({
                     <th className="py-2 px-2 text-center">vs Par</th>
                     <th className="py-2 px-2 text-center">Counted</th>
                     <th className="py-2 px-2 text-center">18-Hole Card</th>
+                    <th className="py-2 px-2 text-right">Delete</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -5501,6 +5575,16 @@ function TournamentIngestionSection({
                               ? '18 Holes Saved'
                               : 'Round Total Only'}
                           </td>
+                          <td className="py-2 px-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => onDeleteRound?.(r.id)}
+                              title="Delete this round"
+                              className="inline-flex items-center text-rose-700 hover:text-rose-900 p-1 rounded hover:bg-rose-50 cursor-pointer"
+                            >
+                              {renderLucideIcon(Trash2, 'h-3.5 w-3.5')}
+                            </button>
+                          </td>
                         </tr>
                       );
                     })}
@@ -5522,7 +5606,8 @@ function EventScorecardsSection({
   seasonComps,
   seasonRounds,
   genderRoster,
-  courses
+  courses,
+  onDeleteTournamentRounds
 }) {
   const [expandedCardKey, setExpandedCardKey] = useState('');
 
@@ -5660,6 +5745,17 @@ function EventScorecardsSection({
                     <span className="text-xs font-extrabold bg-emerald-800 text-emerald-100 border border-emerald-600 px-2.5 py-1 rounded">
                       B-Team: {t.bTeamPlace}
                     </span>
+                  )}
+                  {tRounds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteTournamentRounds?.(t.id, t.name)}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold bg-rose-950/80 hover:bg-rose-900 text-rose-200 border border-rose-700/70 px-2.5 py-1 rounded cursor-pointer transition"
+                      title="Remove all committed rounds for this tournament"
+                    >
+                      {renderLucideIcon(Trash2, 'w-3.5 h-3.5')}
+                      <span>Delete Results</span>
+                    </button>
                   )}
                 </div>
               </div>
