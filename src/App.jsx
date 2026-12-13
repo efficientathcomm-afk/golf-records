@@ -233,6 +233,7 @@ const INITIAL_TOURNAMENTS = [
     name: 'Gettysburg Fall Invitational',
     startDate: '2026-09-12',
     endDate: '2026-09-13',
+    totalRounds: 2,
     courseId: 'crs-hanover',
     format: 'stroke',
     teamPlace: '2nd',
@@ -246,6 +247,7 @@ const INITIAL_TOURNAMENTS = [
     name: 'Gettysburg Women’s Fall Classic',
     startDate: '2026-09-19',
     endDate: '2026-09-20',
+    totalRounds: 2,
     courseId: 'crs-links',
     format: 'stroke',
     teamPlace: '1st',
@@ -255,16 +257,16 @@ const INITIAL_TOURNAMENTS = [
 
 const INITIAL_ROUNDS = [
   // Sample Men's Rounds so live metrics render immediately
-  { id: 'rd-m1', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m1', roundNum: 1, strokes: 70, par: 71, role: 'team', counted: true, status: 'OK' },
-  { id: 'rd-m2', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m2', roundNum: 1, strokes: 72, par: 71, role: 'team', counted: true, status: 'OK' },
-  { id: 'rd-m3', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m3', roundNum: 1, strokes: 74, par: 71, role: 'team', counted: true, status: 'OK' },
-  { id: 'rd-m4', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m1', roundNum: 2, strokes: 71, par: 71, role: 'team', counted: true, status: 'OK' },
-  { id: 'rd-m5', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m2', roundNum: 2, strokes: 73, par: 71, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-m1', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m1', roundNum: 1, roundDate: '2026-09-12', strokes: 70, par: 71, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-m2', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m2', roundNum: 1, roundDate: '2026-09-12', strokes: 72, par: 71, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-m3', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m3', roundNum: 1, roundDate: '2026-09-12', strokes: 74, par: 71, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-m4', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m1', roundNum: 2, roundDate: '2026-09-13', strokes: 71, par: 71, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-m5', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m2', roundNum: 2, roundDate: '2026-09-13', strokes: 73, par: 71, role: 'team', counted: true, status: 'OK' },
   // Sample Women's Rounds
-  { id: 'rd-w1', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w1', roundNum: 1, strokes: 73, par: 72, role: 'team', counted: true, status: 'OK' },
-  { id: 'rd-w2', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w2', roundNum: 1, strokes: 75, par: 72, role: 'team', counted: true, status: 'OK' },
-  { id: 'rd-w3', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w3', roundNum: 1, strokes: 76, par: 72, role: 'team', counted: true, status: 'OK' },
-  { id: 'rd-w4', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w1', roundNum: 2, strokes: 72, par: 72, role: 'team', counted: true, status: 'OK' }
+  { id: 'rd-w1', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w1', roundNum: 1, roundDate: '2026-09-19', strokes: 73, par: 72, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-w2', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w2', roundNum: 1, roundDate: '2026-09-19', strokes: 75, par: 72, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-w3', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w3', roundNum: 1, roundDate: '2026-09-19', strokes: 76, par: 72, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-w4', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w1', roundNum: 2, roundDate: '2026-09-20', strokes: 72, par: 72, role: 'team', counted: true, status: 'OK' }
 ];
 
 // ============================================================================
@@ -422,6 +424,43 @@ function normalizeScheduleDate(rawDate, seasonId) {
   return s;
 }
 
+// Parses single dates ('9/12/2026') or multi-day ranges ('9/12-13/2026', '9/12/2026 - 9/13/2026', '9/30-10/1/2026')
+function parseScheduleDateSpan(rawDateStr, seasonId) {
+  const clean = String(rawDateStr || '').trim();
+  if (!clean) return { startDate: '', endDate: '' };
+
+  // Pattern 1: M/D-D/YYYY or M/D-D (same month span)
+  const sameMonthMatch = clean.match(/^(\d{1,2})\/(\d{1,2})\s*[-–]\s*(\d{1,2})(?:\/(\d{2,4}))?$/);
+  if (sameMonthMatch) {
+    const m = sameMonthMatch[1];
+    const d1 = sameMonthMatch[2];
+    const d2 = sameMonthMatch[3];
+    const yr = sameMonthMatch[4] ? `/${sameMonthMatch[4]}` : '';
+    const startDate = normalizeScheduleDate(`${m}/${d1}${yr}`, seasonId);
+    const endDate = normalizeScheduleDate(`${m}/${d2}${yr}`, seasonId);
+    return { startDate, endDate: endDate || startDate };
+  }
+
+  // Pattern 2: M1/D1-M2/D2/YYYY or M1/D1/YYYY - M2/D2/YYYY (cross-month or full-date range)
+  const crossMatch = clean.match(
+    /^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s*[-–]\s*(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)$/
+  );
+  if (crossMatch) {
+    const rightPart = crossMatch[2];
+    const yearSuffixMatch = rightPart.match(/\/(\d{2,4})$/);
+    const leftRaw =
+      yearSuffixMatch && !/\/\d{2,4}$/.test(crossMatch[1])
+        ? `${crossMatch[1]}/${yearSuffixMatch[1]}`
+        : crossMatch[1];
+    const startDate = normalizeScheduleDate(leftRaw, seasonId);
+    const endDate = normalizeScheduleDate(rightPart, seasonId);
+    return { startDate, endDate: endDate || startDate };
+  }
+
+  const single = normalizeScheduleDate(clean, seasonId);
+  return { startDate: single, endDate: single };
+}
+
 function inferTermFromDate(isoDate, explicitTerm = '') {
   const cleanTerm = String(explicitTerm || '').trim().toUpperCase();
   if (cleanTerm === 'FALL' || cleanTerm === 'SPRING') return cleanTerm;
@@ -458,6 +497,21 @@ const formatDateMDYYYY = (isoStr) => {
   return `${Number(m)}/${Number(d)}/${y}`;
 };
 
+const formatTournamentDateRange = (startIso, endIso) => {
+  if (!startIso) return 'TBD';
+  if (!endIso || startIso === endIso) return formatDateMDYYYY(startIso);
+  const [y1, m1, d1] = startIso.split('-');
+  const [y2, m2, d2] = endIso.split('-');
+  if (!y1 || !y2) return formatDateMDYYYY(startIso);
+  if (y1 === y2 && m1 === m2) {
+    return `${Number(m1)}/${Number(d1)}-${Number(d2)}/${y1}`;
+  }
+  if (y1 === y2) {
+    return `${Number(m1)}/${Number(d1)}-${Number(m2)}/${Number(d2)}/${y1}`;
+  }
+  return `${formatDateMDYYYY(startIso)} - ${formatDateMDYYYY(endIso)}`;
+};
+
 function renderLucideIcon(IconComp, className = 'w-4 h-4') {
   if (!IconComp) return null;
   if (React.isValidElement(IconComp)) {
@@ -481,6 +535,19 @@ function compareEventsChronological(a, b) {
   const orderB = b?.eventOrder != null ? Number(b.eventOrder) : 999;
   if (orderA !== orderB) return orderA - orderB;
   return String(a?.name || '').localeCompare(String(b?.name || ''));
+}
+
+function compareRoundsChronological(a, b, tournMap = {}) {
+  const trnA = tournMap[a?.tournamentId] || {};
+  const trnB = tournMap[b?.tournamentId] || {};
+  const dateA = a?.roundDate || trnA.startDate || '9999-99-99';
+  const dateB = b?.roundDate || trnB.startDate || '9999-99-99';
+  const dateCmp = String(dateA).localeCompare(String(dateB));
+  if (dateCmp !== 0) return dateCmp;
+  const evOrderA = trnA.eventOrder != null ? Number(trnA.eventOrder) : 999;
+  const evOrderB = trnB.eventOrder != null ? Number(trnB.eventOrder) : 999;
+  if (evOrderA !== evOrderB) return evOrderA - evOrderB;
+  return (Number(a?.roundNum) || 1) - (Number(b?.roundNum) || 1);
 }
 
 // ============================================================================
@@ -1114,7 +1181,8 @@ export default function App() {
         term: inferTermFromDate(row.startDate, row.term),
         name: row.name,
         startDate: row.startDate || '',
-        endDate: row.startDate || '',
+        endDate: row.endDate || row.startDate || '',
+        totalRounds: Number(row.totalRounds) || (row.endDate && row.endDate !== row.startDate ? 2 : 1),
         locationType: row.locationType || 'neutral',
         venue: row.venue || '',
         courseId: matchedCourse?.id || courses[0]?.id || '',
@@ -1229,6 +1297,10 @@ export default function App() {
     const trn = tournaments.find((t) => t.id === roundObj.tournamentId);
     const crs = courses.find((c) => c.id === trn?.courseId);
     const defaultPar = crs ? (gender === 'M' ? crs.menPar : crs.womenPar) : 72;
+    const rNum = Number(roundObj.roundNum) || 1;
+    const inferredRoundDate =
+      roundObj.roundDate ||
+      (rNum > 1 && trn?.endDate ? trn.endDate : trn?.startDate || '');
 
     const entry = {
       id: `rd-${gender.toLowerCase()}-${Date.now()}`,
@@ -1237,7 +1309,8 @@ export default function App() {
       term: trn?.term || 'FALL',
       tournamentId: roundObj.tournamentId,
       playerId: roundObj.playerId,
-      roundNum: Number(roundObj.roundNum) || 1,
+      roundNum: rNum,
+      roundDate: inferredRoundDate,
       strokes: Number(roundObj.strokes),
       par: Number(roundObj.par) || defaultPar,
       role: roundObj.role || 'team',
@@ -1961,6 +2034,8 @@ function MasterDataSection({
   // Schedule form state (All events assumed Tournament)
   const [editingCompId, setEditingCompId] = useState('');
   const [compDate, setCompDate] = useState('');
+  const [compEndDate, setCompEndDate] = useState('');
+  const [totalRounds, setTotalRounds] = useState(1);
   const [compName, setCompName] = useState('');
   const [term, setTerm] = useState('FALL');
   const [locationType, setLocationType] = useState('neutral');
@@ -2196,6 +2271,8 @@ function MasterDataSection({
   function loadCompIntoForm(c) {
     setEditingCompId(c.id || '');
     setCompDate(c.startDate || '');
+    setCompEndDate(c.endDate || c.startDate || '');
+    setTotalRounds(Number(c.totalRounds) || 1);
     setCompName(c.name || '');
     setTerm(c.term || 'FALL');
     setLocationType(c.locationType || 'neutral');
@@ -2209,6 +2286,8 @@ function MasterDataSection({
   function resetCompForm() {
     setEditingCompId('');
     setCompDate('');
+    setCompEndDate('');
+    setTotalRounds(1);
     setCompName('');
     setTerm('FALL');
     setLocationType('neutral');
@@ -2227,13 +2306,15 @@ function MasterDataSection({
         genderCompetitions.find((c) => c.id === editingCompId) ||
         {}
       : {};
+    const resolvedEnd = compEndDate && compEndDate >= compDate ? compEndDate : compDate;
     await onSaveComp(
       {
         ...existingComp,
         ...(editingCompId ? { id: editingCompId } : {}),
         season: selectedSeason,
         startDate: compDate,
-        endDate: compDate,
+        endDate: resolvedEnd,
+        totalRounds: Number(totalRounds) || 1,
         name: compName.trim(),
         term: inferTermFromDate(compDate, term),
         locationType,
@@ -2268,7 +2349,7 @@ function MasterDataSection({
 
       if (
         idx === 0 &&
-        /^(date|day)$/i.test(col0) &&
+        /^(date|day|dates)$/i.test(col0) &&
         /^(event|tournament|meet|title|name)/i.test(col1)
       ) {
         return;
@@ -2279,15 +2360,27 @@ function MasterDataSection({
       const rawSite = (cols[2] || '').trim().toLowerCase();
       const venueCol = (cols[3] || '').trim();
       const termCol = (cols[4] || '').trim();
-      const ccCol = (cols[5] || '').trim().toLowerCase();
-      const postCol = (cols[6] || '').trim().toLowerCase();
+      const roundsCol = (cols[5] || '').trim();
+      const ccCol = (cols[6] || '').trim().toLowerCase();
+      const postCol = (cols[7] || '').trim().toLowerCase();
 
       let inferredSite = 'neutral';
       if (rawSite.startsWith('h')) inferredSite = 'home';
       else if (rawSite.startsWith('a')) inferredSite = 'away';
       else if (rawSite.startsWith('n')) inferredSite = 'neutral';
 
-      const normDate = normalizeScheduleDate(rawDate, selectedSeason);
+      const { startDate: normStart, endDate: normEnd } = parseScheduleDateSpan(
+        rawDate,
+        selectedSeason
+      );
+      const parsedRounds = Number(String(roundsCol).replace(/[^0-9]/g, ''));
+      const inferredRounds =
+        parsedRounds >= 1 && parsedRounds <= 4
+          ? parsedRounds
+          : normEnd && normStart && normEnd !== normStart
+          ? 2
+          : 1;
+
       const isConf =
         ['y', 'yes', 'true', '1', 'cc', 'conf'].includes(ccCol) ||
         /centennial/i.test(rawEvent);
@@ -2298,11 +2391,13 @@ function MasterDataSection({
       const resolvedSeries = resolveCanonicalEventSeries(rawEvent, genderSeries);
       staged.push({
         key: `${idx}_${rawEvent}`,
-        startDate: normDate,
+        startDate: normStart,
+        endDate: normEnd,
+        totalRounds: inferredRounds,
         name: rawEvent,
         locationType: inferredSite,
         venue: venueCol,
-        term: inferTermFromDate(normDate, termCol),
+        term: inferTermFromDate(normStart, termCol),
         isConference: isConf,
         isPostseason: isPost,
         matchType: resolvedSeries.matchType,
@@ -2762,19 +2857,19 @@ function MasterDataSection({
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Paste rows from Excel/Sheets (all events default to Tournament stroke play and
-                  link to Canonical Series):
+                  Paste rows from Excel/Sheets (supports multi-day ranges like{' '}
+                  <code className="font-mono bg-slate-100 px-1">9/12-13/2026</code> and 1–3 rounds):
                 </p>
                 <div className="bg-slate-900 text-amber-300 rounded-md px-2.5 py-2 text-[11px] font-mono overflow-x-auto whitespace-nowrap">
-                  Date &rarr; Tournament Name &rarr; Site &rarr; Venue / Course &rarr; Term &rarr;
-                  CC &rarr; Post
+                  Date(s) &rarr; Tournament &rarr; Site &rarr; Venue/Course &rarr; Term &rarr;
+                  Rds &rarr; CC &rarr; Post
                 </div>
                 <textarea
                   rows={5}
                   value={bulkScheduleLines}
                   onChange={(e) => setBulkScheduleLines(e.target.value)}
                   placeholder={
-                    '9/12/2026\tGettysburg Fall Invitational\tHome\tHanover Country Club\tFall\tNo\tNo\n4/18/2027\tCentennial Conference Championship\tNeutral\tWaynesboro Country Club\tSpring\tYes\tYes'
+                    '9/12-13/2026\tGettysburg Fall Invitational\tHome\tHanover Country Club\tFall\t2\tNo\tNo\n4/18-20/2027\tCentennial Conference Championship\tNeutral\tWaynesboro Country Club\tSpring\t3\tYes\tYes'
                   }
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs font-mono whitespace-pre overflow-x-auto"
                 />
@@ -2855,16 +2950,58 @@ function MasterDataSection({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Date</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Start Date
+                    </label>
                     <input
                       type="date"
                       value={compDate}
                       onChange={(e) => {
-                        setCompDate(e.target.value);
-                        if (e.target.value) setTerm(inferTermFromDate(e.target.value));
+                        const val = e.target.value;
+                        setCompDate(val);
+                        if (!compEndDate || compEndDate < val) {
+                          setCompEndDate(val);
+                        }
+                        if (val) setTerm(inferTermFromDate(val));
                       }}
                       className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
                     />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      End Date
+                    </label>
+                    <input
+                      type="date"
+                      value={compEndDate}
+                      min={compDate || undefined}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCompEndDate(val);
+                        if (compDate && val > compDate && totalRounds === 1) {
+                          setTotalRounds(2);
+                        }
+                      }}
+                      className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Scheduled Rounds
+                    </label>
+                    <select
+                      value={totalRounds}
+                      onChange={(e) => setTotalRounds(Number(e.target.value))}
+                      className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+                    >
+                      <option value={1}>1 Round (18 Holes)</option>
+                      <option value={2}>2 Rounds (36 Holes)</option>
+                      <option value={3}>3 Rounds (54 Holes)</option>
+                      <option value={4}>4 Rounds (72 Holes)</option>
+                    </select>
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">Term</label>
@@ -2960,7 +3097,7 @@ function MasterDataSection({
                     {seasonComps.length} Tournaments)
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Click any row to edit date, course, site, or CC / Postseason flags
+                    Click any row to edit dates, rounds, course, site, or CC / Postseason flags
                   </p>
                 </div>
 
@@ -2968,10 +3105,11 @@ function MasterDataSection({
                   <table className="w-full text-xs border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 uppercase text-slate-500">
-                        <th className="py-2 px-2 text-left">Date</th>
+                        <th className="py-2 px-2 text-left">Date(s)</th>
                         <th className="py-2 px-1.5 text-center">Order</th>
                         <th className="py-2 px-3 text-left">Tournament</th>
                         <th className="py-2 px-3 text-left">Canonical Series</th>
+                        <th className="py-2 px-2 text-center">Format</th>
                         <th className="py-2 px-2 text-center">Term</th>
                         <th className="py-2 px-2 text-center">Site</th>
                         <th className="py-2 px-2 text-right">Action</th>
@@ -2980,7 +3118,7 @@ function MasterDataSection({
                     <tbody className="divide-y divide-slate-100">
                       {seasonComps.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="py-6 text-center text-slate-500">
+                          <td colSpan={8} className="py-6 text-center text-slate-500">
                             No scheduled tournaments for {selectedSeason} yet.
                           </td>
                         </tr>
@@ -2992,6 +3130,7 @@ function MasterDataSection({
                           const posInDay = sameDayGroup.findIndex((item) => item.id === c.id);
                           const hasSameDayPeers = sameDayGroup.length > 1;
                           const isEditing = editingCompId === c.id;
+                          const rds = Number(c.totalRounds) || 1;
                           return (
                             <tr
                               key={c.id}
@@ -3003,7 +3142,7 @@ function MasterDataSection({
                               }
                             >
                               <td className="py-2.5 px-2 text-slate-600 whitespace-nowrap">
-                                {c.startDate || 'TBD'}
+                                {formatTournamentDateRange(c.startDate, c.endDate)}
                               </td>
                               <td
                                 className="py-2.5 px-1.5 text-center whitespace-nowrap"
@@ -3052,6 +3191,9 @@ function MasterDataSection({
                               </td>
                               <td className="py-2.5 px-3 text-slate-600">
                                 {c.canonicalEventTitle || '—'}
+                              </td>
+                              <td className="py-2.5 px-2 text-center font-bold text-emerald-900 whitespace-nowrap">
+                                {rds}R ({rds * 18})
                               </td>
                               <td className="py-2.5 px-2 text-center text-slate-600">
                                 {c.term || 'FALL'}
@@ -3439,7 +3581,9 @@ function MasterDataSection({
                 <tbody className="divide-y divide-slate-100">
                   {pendingScheduleQueue.map((row, idx) => (
                     <tr key={row.key}>
-                      <td className="py-2 px-2 text-slate-600">{row.startDate || 'TBD'}</td>
+                      <td className="py-2 px-2 text-slate-600 whitespace-nowrap">
+                        {formatTournamentDateRange(row.startDate, row.endDate)}
+                      </td>
                       <td className="py-2 px-2 font-bold text-slate-900">{row.name}</td>
                       <td className="py-2 px-2">
                         <select
@@ -3927,7 +4071,8 @@ function EventScorecardsSection({ gender, seasonComps, seasonRounds, genderRoste
                 <div>
                   <h3 className="text-sm font-extrabold">{t.name}</h3>
                   <p className="text-[11px] text-emerald-200">
-                    {formatDateMDYYYY(t.startDate)} &bull; {crs?.name || 'Course TBD'}
+                    {formatTournamentDateRange(t.startDate, t.endDate)} &bull;{' '}
+                    {crs?.name || 'Course TBD'} &bull; {(Number(t.totalRounds) || 1) * 18} Holes
                   </p>
                 </div>
                 <span className="text-xs font-extrabold bg-amber-400 text-emerald-950 px-2.5 py-1 rounded">
