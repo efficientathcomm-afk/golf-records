@@ -1,75 +1,211 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Trophy,
-  Users,
-  Calendar,
-  FileText,
+  Flag,
+  Search,
+  Cloud,
+  CloudOff,
+  RefreshCw,
+  Home,
+  Database,
   Upload,
+  ClipboardList,
+  Layers,
+  Trophy,
+  CheckCircle2,
+  X,
+  Users,
+  BookOpen,
+  ArrowRight,
+  ExternalLink,
   Plus,
   Trash2,
   MapPin,
-  Award,
-  TrendingDown,
-  ChevronRight,
-  ExternalLink,
+  Calendar,
   Copy,
   Check,
-  Flag,
-  Layers,
-  Filter
+  Award,
+  TrendingDown,
+  FileText
 } from 'lucide-react';
 
-// --- THEME TOKENS: DEEP AUGUSTA GREEN & TOURNAMENT GOLD ---
-const THEME = {
-  headerBg: '#0B2E1E',      // Deep Augusta Green
-  surfaceDark: '#13442E',   // Clubhouse Pine
-  surfaceHover: '#19573B',  // Pine Hover
-  gold: '#EAB308',          // Tournament Gold
-  goldSoft: '#FEF9C3',
-  emerald: '#10B981',       // Fairway Emerald
-};
+// ============================================================================
+// 1. INITIAL SEED DATA & CONSTANTS (Strictly Partitioned by gender: 'M' | 'W')
+// ============================================================================
+const INITIAL_SEASONS = [
+  { seasonId: '2026-27', label: '2026-27' },
+  { seasonId: '2025-26', label: '2025-26' },
+  { seasonId: '2024-25', label: '2024-25' }
+];
 
-// --- INITIAL SAMPLE DATA (Partitioned by gender: 'M' | 'W') ---
 const INITIAL_COURSES = [
   {
-    id: 'crs-1',
+    id: 'crs-hanover',
     name: 'Hanover Country Club',
     city: 'Abbottstown, PA',
     menPar: 71,
     menYardage: 6580,
     womenPar: 72,
-    womenYardage: 5810,
+    womenYardage: 5810
   },
   {
-    id: 'crs-2',
+    id: 'crs-links',
     name: 'The Links at Gettysburg',
     city: 'Gettysburg, PA',
     menPar: 72,
     menYardage: 6815,
     womenPar: 72,
-    womenYardage: 5890,
+    womenYardage: 5890
   },
   {
-    id: 'crs-3',
+    id: 'crs-waynesboro',
     name: 'Waynesboro Country Club',
     city: 'Waynesboro, PA',
     menPar: 72,
     menYardage: 6690,
     womenPar: 72,
-    womenYardage: 5840,
-  },
+    womenYardage: 5840
+  }
 ];
 
 const INITIAL_ROSTER = [
-  { id: 'plr-m1', gender: 'M', firstName: 'Daniel', lastName: 'Casanta', classYear: 'Sr.', active: true },
-  { id: 'plr-m2', gender: 'M', firstName: 'Patrick', lastName: 'Kilcoyne', classYear: 'Jr.', active: true },
-  { id: 'plr-m3', gender: 'M', firstName: 'Christian', lastName: 'Deussing', classYear: 'So.', active: true },
-  { id: 'plr-w1', gender: 'W', firstName: 'Ava', lastName: 'Nicoletti', classYear: 'Sr.', active: true },
-  { id: 'plr-w2', gender: 'W', firstName: 'Chloe', lastName: 'Dunham', classYear: 'Jr.', active: true },
-  { id: 'plr-w3', gender: 'W', firstName: 'Ella', lastName: 'Babcock', classYear: 'So.', active: true },
+  {
+    id: 'plr-m1',
+    gender: 'M',
+    name: 'Daniel Casanta',
+    firstName: 'Daniel',
+    lastName: 'Casanta',
+    classYear: 'Sr.',
+    hometown: 'Southbury, Conn.',
+    highSchool: 'Pomperaug',
+    major: 'Business, Organizations & Management',
+    pronunciation: 'kuh-SAN-tuh',
+    seasons: ['2025-26', '2026-27'],
+    aliases: ['D. Casanta', 'Casanta, Daniel'],
+    active: true
+  },
+  {
+    id: 'plr-m2',
+    gender: 'M',
+    name: 'Patrick Kilcoyne',
+    firstName: 'Patrick',
+    lastName: 'Kilcoyne',
+    classYear: 'Jr.',
+    hometown: 'Belmont, Mass.',
+    highSchool: 'Belmont Hill',
+    major: 'Economics',
+    pronunciation: 'kill-COYN',
+    seasons: ['2025-26', '2026-27'],
+    aliases: ['P. Kilcoyne', 'Kilcoyne, Patrick'],
+    active: true
+  },
+  {
+    id: 'plr-m3',
+    gender: 'M',
+    name: 'Christian Deussing',
+    firstName: 'Christian',
+    lastName: 'Deussing',
+    classYear: 'So.',
+    hometown: 'Doylestown, Pa.',
+    highSchool: 'Central Bucks West',
+    major: 'Mathematical Economics',
+    pronunciation: 'DOY-sing',
+    seasons: ['2026-27'],
+    aliases: ['C. Deussing', 'Deussing, Christian'],
+    active: true
+  },
+  {
+    id: 'plr-w1',
+    gender: 'W',
+    name: 'Ava Nicoletti',
+    firstName: 'Ava',
+    lastName: 'Nicoletti',
+    classYear: 'Sr.',
+    hometown: 'Haddonfield, N.J.',
+    highSchool: 'Haddonfield Memorial',
+    major: 'Health Sciences',
+    pronunciation: 'nick-oh-LET-ee',
+    seasons: ['2025-26', '2026-27'],
+    aliases: ['A. Nicoletti', 'Nicoletti, Ava'],
+    active: true
+  },
+  {
+    id: 'plr-w2',
+    gender: 'W',
+    name: 'Chloe Dunham',
+    firstName: 'Chloe',
+    lastName: 'Dunham',
+    classYear: 'Jr.',
+    hometown: 'Basking Ridge, N.J.',
+    highSchool: 'Ridge',
+    major: 'Psychology',
+    pronunciation: 'DUN-um',
+    seasons: ['2025-26', '2026-27'],
+    aliases: ['C. Dunham', 'Dunham, Chloe'],
+    active: true
+  },
+  {
+    id: 'plr-w3',
+    gender: 'W',
+    name: 'Ella Babcock',
+    firstName: 'Ella',
+    lastName: 'Babcock',
+    classYear: 'So.',
+    hometown: 'Westfield, N.J.',
+    highSchool: 'Westfield',
+    major: 'Political Science',
+    pronunciation: 'BAB-cock',
+    seasons: ['2026-27'],
+    aliases: ['E. Babcock', 'Babcock, Ella'],
+    active: true
+  }
 ];
 
-// --- UTILITY HELPERS ---
+const INITIAL_TOURNAMENTS = [
+  {
+    id: 'trn-m-fall1',
+    gender: 'M',
+    season: '2026-27',
+    term: 'FALL',
+    name: 'Gettysburg Fall Invitational',
+    startDate: '2026-09-12',
+    endDate: '2026-09-13',
+    courseId: 'crs-hanover',
+    format: 'stroke',
+    teamPlace: '2nd',
+    totalTeams: 14
+  },
+  {
+    id: 'trn-w-fall1',
+    gender: 'W',
+    season: '2026-27',
+    term: 'FALL',
+    name: 'Gettysburg Women’s Fall Classic',
+    startDate: '2026-09-19',
+    endDate: '2026-09-20',
+    courseId: 'crs-links',
+    format: 'stroke',
+    teamPlace: '1st',
+    totalTeams: 10
+  }
+];
+
+const INITIAL_ROUNDS = [
+  // Sample Men's Rounds so live metrics render immediately
+  { id: 'rd-m1', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m1', roundNum: 1, strokes: 70, par: 71, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-m2', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m2', roundNum: 1, strokes: 72, par: 71, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-m3', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m3', roundNum: 1, strokes: 74, par: 71, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-m4', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m1', roundNum: 2, strokes: 71, par: 71, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-m5', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m2', roundNum: 2, strokes: 73, par: 71, role: 'team', counted: true, status: 'OK' },
+  // Sample Women's Rounds
+  { id: 'rd-w1', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w1', roundNum: 1, strokes: 73, par: 72, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-w2', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w2', roundNum: 1, strokes: 75, par: 72, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-w3', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w3', roundNum: 1, strokes: 76, par: 72, role: 'team', counted: true, status: 'OK' },
+  { id: 'rd-w4', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w1', roundNum: 2, strokes: 72, par: 72, role: 'team', counted: true, status: 'OK' }
+];
+
+// ============================================================================
+// 2. UTILITY HELPERS
+// ============================================================================
 const formatToPar = (diff) => {
   if (diff === null || diff === undefined || Number.isNaN(diff)) return '-';
   if (diff === 0) return 'E';
@@ -83,42 +219,58 @@ const formatDateMDYYYY = (isoStr) => {
   return `${Number(m)}/${Number(d)}/${y}`;
 };
 
+// ============================================================================
+// 3. MAIN APPLICATION SHELL
+// ============================================================================
 export default function App() {
-  // --- GLOBAL NAVIGATION & PARTITION STATE ---
+  // --- PARTITION & NAVIGATION STATE ---
   const [gender, setGender] = useState('M'); // 'M' | 'W'
-  const [activeSection, setActiveSection] = useState('ingest'); // 'ingest' | 'records' | 'players' | 'recap' | 'export'
+  const [activePillar, setActivePillar] = useState('home'); // 'home' | 'master' | 'ingest' | 'boxscores' | 'stats' | 'records'
+  const [masterSection, setMasterSection] = useState('roster'); // 'roster' | 'courses' | 'schedule'
   const [selectedSeason, setSelectedSeason] = useState('2026-27');
   const [termFilter, setTermFilter] = useState('ALL'); // 'ALL' | 'FALL' | 'SPRING'
 
-  // --- CORE DATA STORES (Ready to wire to Firestore) ---
-  const [courses, setCourses] = useState(INITIAL_COURSES);
+  // --- CLOUD SYNC & UI FEEDBACK STATE ---
+  const [cloudStatus, setCloudStatus] = useState('synced'); // 'synced' | 'syncing' | 'error'
+  const [loading, setLoading] = useState(false);
+  const [statusBanner, setStatusBanner] = useState('');
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [inspectedAthlete, setInspectedAthlete] = useState(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+
+  // --- CORE DATA STORES ---
+  const [seasons] = useState(INITIAL_SEASONS);
   const [roster, setRoster] = useState(INITIAL_ROSTER);
-  const [tournaments, setTournaments] = useState([]); // { id, gender, season, term, name, startDate, endDate, courseId, format: 'stroke'|'match', teamPlace, totalTeams }
-  const [rounds, setRounds] = useState([]); // { id, gender, season, term, tournamentId, playerId, roundNum, strokes, par, role: 'team'|'ind', counted: boolean, status: 'OK'|'WD'|'DQ' }
+  const [courses, setCourses] = useState(INITIAL_COURSES);
+  const [tournaments, setTournaments] = useState(INITIAL_TOURNAMENTS);
+  const [rounds, setRounds] = useState(INITIAL_ROUNDS);
 
-  // --- SECTION 1 FORM STATES ---
-  const [newPlayer, setNewPlayer] = useState({ firstName: '', lastName: '', classYear: 'Fr.' });
-  const [newCourse, setNewCourse] = useState({
-    name: '',
-    city: '',
-    menPar: 72,
-    menYardage: '',
-    womenPar: 72,
-    womenYardage: '',
-  });
-
-  // --- SECTION 3 & 5 UI STATES ---
-  const [selectedPlayerId, setSelectedPlayerId] = useState('');
-  const [copiedKey, setCopiedKey] = useState('');
+  // --- SIMULATED CLOUD REFRESH HANDLER ---
+  const fetchFromFirebase = () => {
+    setLoading(true);
+    setCloudStatus('syncing');
+    setTimeout(() => {
+      setLoading(false);
+      setCloudStatus('synced');
+      setStatusBanner(
+        `Synced ${gender === 'M' ? "Men's" : "Women's"} Golf records with cloud datastore.`
+      );
+    }, 450);
+  };
 
   // --- STRICT GENDER-PARTITIONED DERIVATIONS ---
-  const activeRoster = useMemo(() => {
+  const genderRoster = useMemo(() => {
     return roster
       .filter((p) => p.gender === gender)
       .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
   }, [roster, gender]);
 
-  const activeTournaments = useMemo(() => {
+  const seasonRoster = useMemo(() => {
+    if (selectedSeason === 'ALL') return genderRoster;
+    return genderRoster.filter((p) => !p.seasons || p.seasons.includes(selectedSeason));
+  }, [genderRoster, selectedSeason]);
+
+  const seasonComps = useMemo(() => {
     return tournaments
       .filter((t) => t.gender === gender)
       .filter((t) => (selectedSeason === 'ALL' ? true : t.season === selectedSeason))
@@ -126,7 +278,7 @@ export default function App() {
       .sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
   }, [tournaments, gender, selectedSeason, termFilter]);
 
-  const activeRounds = useMemo(() => {
+  const seasonRounds = useMemo(() => {
     return rounds.filter((r) => {
       if (r.gender !== gender) return false;
       if (selectedSeason !== 'ALL' && r.season !== selectedSeason) return false;
@@ -139,22 +291,36 @@ export default function App() {
     return rounds.filter((r) => r.gender === gender && r.status === 'OK' && typeof r.strokes === 'number');
   }, [rounds, gender]);
 
-  // --- SUMMARY RAIL METRICS ---
-  const summaryStats = useMemo(() => {
-    const validCount = activeRounds.length;
-    const avg =
+  // --- GLOBAL QUICK SEARCH RESULTS (Active Gender Only) ---
+  const globalSearchResults = useMemo(() => {
+    const q = globalSearch.trim().toLowerCase();
+    if (!q) return [];
+    return genderRoster
+      .filter(
+        (a) =>
+          a.name.toLowerCase().includes(q) ||
+          (a.hometown && a.hometown.toLowerCase().includes(q)) ||
+          (a.aliases && a.aliases.some((al) => al.toLowerCase().includes(q)))
+      )
+      .slice(0, 8);
+  }, [globalSearch, genderRoster]);
+
+  // --- LIVE GOLF SNAPSHOT STATS ---
+  const golfStats = useMemo(() => {
+    const validCount = seasonRounds.length;
+    const scoringAvg =
       validCount > 0
-        ? (activeRounds.reduce((sum, r) => sum + r.strokes, 0) / validCount).toFixed(2)
+        ? (seasonRounds.reduce((sum, r) => sum + r.strokes, 0) / validCount).toFixed(2)
         : '—';
 
     const lowRound =
       validCount > 0
-        ? activeRounds.reduce((best, r) => (r.strokes < best.strokes ? r : best), activeRounds[0])
+        ? seasonRounds.reduce((best, r) => (r.strokes < best.strokes ? r : best), seasonRounds[0])
         : null;
 
     // Group counted team rounds by tournamentId + roundNum
     const teamRoundTotals = {};
-    activeRounds.forEach((r) => {
+    seasonRounds.forEach((r) => {
       if (r.role === 'team' && r.counted) {
         const key = `${r.tournamentId}__R${r.roundNum}`;
         teamRoundTotals[key] = (teamRoundTotals[key] || 0) + r.strokes;
@@ -163,684 +329,1546 @@ export default function App() {
     const teamScores = Object.values(teamRoundTotals);
     const lowTeamRound = teamScores.length > 0 ? Math.min(...teamScores) : null;
 
+    const parOrBetterCount = seasonRounds.filter((r) => r.strokes <= r.par).length;
+
     return {
-      tournamentsCount: activeTournaments.length,
-      roundsCount: validCount,
-      scoringAvg: avg,
+      scoringAvg,
       lowRound,
       lowTeamRound,
+      parOrBetterCount,
+      roundsCount: validCount
     };
-  }, [activeRounds, activeTournaments]);
+  }, [seasonRounds]);
 
-  // --- RECORD BOOK TOP-10 COMPUTATIONS ---
-  const recordBook = useMemo(() => {
-    const playerMap = Object.fromEntries(roster.map((p) => [p.id, p]));
-    const tournMap = Object.fromEntries(tournaments.map((t) => [t.id, t]));
-
-    // 1. Low 18-Hole Individual Rounds
-    const low18 = [...allGenderRounds]
-      .sort((a, b) => a.strokes - b.strokes || a.strokes - a.par - (b.strokes - b.par))
-      .slice(0, 10)
-      .map((r) => ({
-        ...r,
-        player: playerMap[r.playerId],
-        tournament: tournMap[r.tournamentId],
-        toPar: r.strokes - r.par,
-      }));
-
-    // 2. Career Scoring Average (min 15 rounds default, falls back to 1+ if early data)
-    const byPlayer = {};
-    allGenderRounds.forEach((r) => {
-      if (!byPlayer[r.playerId]) byPlayer[r.playerId] = [];
-      byPlayer[r.playerId].push(r);
-    });
-
-    const careerAvgs = Object.entries(byPlayer)
-      .map(([pid, pRounds]) => {
-        const totalStrokes = pRounds.reduce((s, r) => s + r.strokes, 0);
-        return {
-          player: playerMap[pid],
-          rounds: pRounds.length,
-          avg: totalStrokes / pRounds.length,
-          low: Math.min(...pRounds.map((r) => r.strokes)),
-        };
-      })
-      .sort((a, b) => a.avg - b.avg)
-      .slice(0, 10);
-
-    return { low18, careerAvgs };
-  }, [allGenderRounds, roster, tournaments]);
-
-  // --- HANDLERS ---
-  const handleAddPlayer = (e) => {
-    e.preventDefault();
-    if (!newPlayer.firstName.trim() || !newPlayer.lastName.trim()) return;
-    const entry = {
+  // --- CRUD HANDLERS ---
+  const handleAddPlayer = (playerObj) => {
+    const first = playerObj.firstName.trim();
+    const last = playerObj.lastName.trim();
+    if (!first || !last) return;
+    const newEntry = {
       id: `plr-${gender.toLowerCase()}-${Date.now()}`,
       gender,
-      firstName: newPlayer.firstName.trim(),
-      lastName: newPlayer.lastName.trim(),
-      classYear: newPlayer.classYear,
-      active: true,
+      name: `${first} ${last}`,
+      firstName: first,
+      lastName: last,
+      classYear: playerObj.classYear || 'Fr.',
+      hometown: playerObj.hometown?.trim() || '',
+      highSchool: playerObj.highSchool?.trim() || '',
+      major: playerObj.major?.trim() || '',
+      pronunciation: playerObj.pronunciation?.trim() || '',
+      seasons: [selectedSeason === 'ALL' ? '2026-27' : selectedSeason],
+      aliases: [`${first[0]}. ${last}`, `${last}, ${first}`],
+      active: true
     };
-    setRoster((prev) => [...prev, entry]);
-    setNewPlayer({ firstName: '', lastName: '', classYear: 'Fr.' });
+    setRoster((prev) => [...prev, newEntry]);
+    setStatusBanner(`Added ${newEntry.name} to ${gender === 'M' ? "Men's" : "Women's"} Golf roster.`);
   };
 
   const handleDeletePlayer = (id) => {
-    if (!window.confirm('Remove this student-athlete from the roster?')) return;
     setRoster((prev) => prev.filter((p) => p.id !== id));
+    setConfirmDeleteId(null);
+    setStatusBanner('Student-athlete removed from roster.');
   };
 
-  const handleAddCourse = (e) => {
-    e.preventDefault();
-    if (!newCourse.name.trim()) return;
-    const entry = {
+  const handleAddCourse = (courseObj) => {
+    if (!courseObj.name.trim()) return;
+    const newEntry = {
       id: `crs-${Date.now()}`,
-      name: newCourse.name.trim(),
-      city: newCourse.city.trim(),
-      menPar: Number(newCourse.menPar) || 72,
-      menYardage: Number(newCourse.menYardage) || 0,
-      womenPar: Number(newCourse.womenPar) || 72,
-      womenYardage: Number(newCourse.womenYardage) || 0,
+      name: courseObj.name.trim(),
+      city: courseObj.city.trim(),
+      menPar: Number(courseObj.menPar) || 72,
+      menYardage: Number(courseObj.menYardage) || 0,
+      womenPar: Number(courseObj.womenPar) || 72,
+      womenYardage: Number(courseObj.womenYardage) || 0
     };
-    setCourses((prev) => [...prev, entry]);
-    setNewCourse({ name: '', city: '', menPar: 72, menYardage: '', womenPar: 72, womenYardage: '' });
+    setCourses((prev) => [...prev, newEntry]);
+    setStatusBanner(`Saved course profile: ${newEntry.name}.`);
   };
 
-  const copyToClipboard = (key, text) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(''), 2000);
+  const handleAddTournament = (trnObj) => {
+    if (!trnObj.name.trim()) return;
+    const newTrn = {
+      id: `trn-${gender.toLowerCase()}-${Date.now()}`,
+      gender,
+      season: trnObj.season || '2026-27',
+      term: trnObj.term || 'FALL',
+      name: trnObj.name.trim(),
+      startDate: trnObj.startDate || '2026-09-15',
+      endDate: trnObj.endDate || trnObj.startDate || '2026-09-15',
+      courseId: trnObj.courseId || courses[0]?.id || '',
+      format: 'stroke',
+      teamPlace: trnObj.teamPlace || '',
+      totalTeams: Number(trnObj.totalTeams) || 0
+    };
+    setTournaments((prev) => [...prev, newTrn]);
+    setStatusBanner(`Added ${newTrn.name} to ${gender === 'M' ? "Men's" : "Women's"} schedule.`);
   };
 
-  // --- TAB-DELIMITED INDESIGN EXPORT GENERATOR ---
-  const inDesignExportText = useMemo(() => {
-    const header = ['Player', 'Cl.', 'Rds.', 'Strokes', 'Avg.', 'Low', 'Par or Better'].join('\t');
-    const rows = activeRoster.map((p) => {
-      const pRounds = activeRounds.filter((r) => r.playerId === p.id);
-      if (pRounds.length === 0) {
-        return [`${p.firstName} ${p.lastName}`, p.classYear, '0', '-', '-', '-', '0'].join('\t');
-      }
-      const total = pRounds.reduce((s, r) => s + r.strokes, 0);
-      const avg = (total / pRounds.length).toFixed(2);
-      const low = Math.min(...pRounds.map((r) => r.strokes));
-      const parOrBetter = pRounds.filter((r) => r.strokes <= r.par).length;
-      return [
-        `${p.firstName} ${p.lastName}`,
-        p.classYear,
-        String(pRounds.length),
-        String(total),
-        avg,
-        String(low),
-        String(parOrBetter),
-      ].join('\t');
-    });
-    return [header, ...rows].join('\n');
-  }, [activeRoster, activeRounds]);
+  const handleAddSingleRound = (roundObj) => {
+    const trn = tournaments.find((t) => t.id === roundObj.tournamentId);
+    const crs = courses.find((c) => c.id === trn?.courseId);
+    const defaultPar = crs ? (gender === 'M' ? crs.menPar : crs.womenPar) : 72;
 
-  const NAV_ITEMS = [
-    { id: 'ingest', label: '1. Tournaments & Roster', icon: Upload },
-    { id: 'records', label: '2. Record Book & Top-10', icon: Trophy },
-    { id: 'players', label: '3. Player Profiles', icon: Users },
-    { id: 'recap', label: '4. Recap & Milestones', icon: Award },
-    { id: 'export', label: '5. InDesign & Broadcast', icon: FileText },
-  ];
+    const entry = {
+      id: `rd-${gender.toLowerCase()}-${Date.now()}`,
+      gender,
+      season: trn?.season || (selectedSeason === 'ALL' ? '2026-27' : selectedSeason),
+      term: trn?.term || 'FALL',
+      tournamentId: roundObj.tournamentId,
+      playerId: roundObj.playerId,
+      roundNum: Number(roundObj.roundNum) || 1,
+      strokes: Number(roundObj.strokes),
+      par: Number(roundObj.par) || defaultPar,
+      role: roundObj.role || 'team',
+      counted: roundObj.role !== 'ind' ? Boolean(roundObj.counted) : false,
+      status: 'OK'
+    };
+    setRounds((prev) => [...prev, entry]);
+    setStatusBanner(`Logged Round ${entry.roundNum} (${entry.strokes}) into master_rounds.`);
+  };
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 font-sans">
-      {/* --- TOP DARK HEADER (DEEP AUGUSTA GREEN) --- */}
-      <header style={{ backgroundColor: THEME.headerBg }} className="text-white shadow-lg border-b border-emerald-900">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-            {/* Left: Hub Branding & Master Portal Link */}
-            <div className="flex items-center gap-3">
-              <div
-                style={{ backgroundColor: THEME.surfaceDark, borderColor: THEME.gold }}
-                className="w-11 h-11 rounded-xl border flex items-center justify-center shadow-inner"
-              >
-                <Flag className="w-6 h-6" style={{ color: THEME.gold }} />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold tracking-widest uppercase text-emerald-300">
-                    Gettysburg Bullets Athletics
-                  </span>
-                  <a
-                    href="https://www.bulletscheduling.online"
-                    className="inline-flex items-center gap-1 text-[11px] bg-white/10 hover:bg-white/20 text-emerald-100 px-2 py-0.5 rounded transition"
-                  >
-                    Command Hub Home <ExternalLink className="w-3 h-3" />
-                  </a>
-                </div>
-                <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight flex items-center gap-2">
-                  <span>{gender === 'M' ? "Men's Golf" : "Women's Golf"} Command Hub</span>
-                  <span
-                    style={{ backgroundColor: THEME.gold, color: THEME.headerBg }}
-                    className="text-xs font-black uppercase px-2 py-0.5 rounded"
-                  >
-                    {gender === 'M' ? 'MEN' : 'WOMEN'}
-                  </span>
-                </h1>
-              </div>
+    <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col font-sans">
+      {/* =================================================================== */}
+      {/* TOP GLOBAL HEADER (DEEP AUGUSTA GREEN + TOURNAMENT GOLD)            */}
+      {/* =================================================================== */}
+      <header
+        style={{ backgroundColor: '#0B2E1E' }}
+        className="text-white border-b border-emerald-900 sticky top-0 z-30 shadow-md"
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 min-h-[4rem] py-2 flex flex-wrap items-center justify-between gap-3">
+          {/* Brand Title & Return to Landing */}
+          <div
+            onClick={() => setActivePillar('home')}
+            className="flex items-center gap-3 cursor-pointer group"
+          >
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-amber-500 flex items-center justify-center shadow-lg shadow-emerald-950/50">
+              <Flag className="w-5 h-5 text-white" />
             </div>
-
-            {/* Right: Strict M/W Program Switcher + Season/Term Filters */}
-            <div className="flex flex-wrap items-center gap-3">
-              {/* Program Switcher */}
-              <div
-                style={{ backgroundColor: THEME.surfaceDark }}
-                className="p-1 rounded-xl border border-emerald-800/80 flex items-center"
-              >
-                <button
-                  onClick={() => {
-                    setGender('M');
-                    setSelectedPlayerId('');
-                  }}
-                  style={
-                    gender === 'M'
-                      ? { backgroundColor: THEME.gold, color: THEME.headerBg }
-                      : {}
-                  }
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold uppercase tracking-wide transition ${
-                    gender === 'M' ? 'shadow' : 'text-emerald-100 hover:text-white'
-                  }`}
-                >
-                  Men's Golf
-                </button>
-                <button
-                  onClick={() => {
-                    setGender('W');
-                    setSelectedPlayerId('');
-                  }}
-                  style={
-                    gender === 'W'
-                      ? { backgroundColor: THEME.gold, color: THEME.headerBg }
-                      : {}
-                  }
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold uppercase tracking-wide transition ${
-                    gender === 'W' ? 'shadow' : 'text-emerald-100 hover:text-white'
-                  }`}
-                >
-                  Women's Golf
-                </button>
-              </div>
-
-              {/* Season Selector */}
-              <select
-                value={selectedSeason}
-                onChange={(e) => setSelectedSeason(e.target.value)}
-                style={{ backgroundColor: THEME.surfaceDark }}
-                className="text-xs font-bold text-white border border-emerald-700 rounded-lg px-3 py-2 focus:outline-none"
-              >
-                <option value="2026-27">2026-27 Season</option>
-                <option value="2025-26">2025-26 Season</option>
-                <option value="ALL">All Seasons</option>
-              </select>
-
-              {/* Fall / Spring Split */}
-              <div
-                style={{ backgroundColor: THEME.surfaceDark }}
-                className="flex items-center rounded-lg border border-emerald-700 overflow-hidden text-xs font-bold"
-              >
-                {['ALL', 'FALL', 'SPRING'].map((term) => (
-                  <button
-                    key={term}
-                    onClick={() => setTermFilter(term)}
-                    className={`px-2.5 py-2 transition ${
-                      termFilter === term
-                        ? 'bg-emerald-600 text-white'
-                        : 'text-emerald-200 hover:bg-emerald-800/60'
-                    }`}
-                  >
-                    {term}
-                  </button>
-                ))}
-              </div>
+            <div>
+              <h1 className="text-sm sm:text-base font-extrabold tracking-tight leading-tight group-hover:text-amber-300 transition flex items-center gap-2">
+                <span>Gettysburg Golf Command Center</span>
+                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-amber-400 text-emerald-950">
+                  {gender === 'M' ? "Men's" : "Women's"}
+                </span>
+              </h1>
+              <p className="text-[11px] text-emerald-200/80 hidden sm:block">
+                Program History and Records &bull; Tournament &amp; Round SID Analytics
+              </p>
             </div>
           </div>
 
-          {/* --- 5-SECTION NAVIGATION TABS --- */}
-          <nav className="mt-5 flex items-center gap-1.5 overflow-x-auto pb-1">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => setActiveSection(item.id)}
-                  style={
-                    isActive
-                      ? { backgroundColor: THEME.surfaceDark, borderBottomColor: THEME.gold }
-                      : {}
-                  }
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-t-lg text-xs sm:text-sm font-bold whitespace-nowrap border-b-2 transition ${
-                    isActive
-                      ? 'text-white'
-                      : 'border-transparent text-emerald-200/80 hover:text-white hover:bg-white/5'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" style={isActive ? { color: THEME.gold } : {}} />
-                  {item.label}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-      </header>
-
-      {/* --- LIVE SUMMARY RAIL --- */}
-      <div className="bg-white border-b border-slate-200 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 grid grid-cols-2 sm:grid-cols-5 gap-3">
-          <div className="bg-slate-50 rounded-lg px-3 py-2 border border-slate-200/80">
-            <div className="text-[11px] font-bold uppercase text-slate-500">Active Program</div>
-            <div className="text-sm font-extrabold text-slate-900">
-              {gender === 'M' ? "Bulleted Men's Golf" : "Bulleted Women's Golf"}
-            </div>
-          </div>
-          <div className="bg-slate-50 rounded-lg px-3 py-2 border border-slate-200/80">
-            <div className="text-[11px] font-bold uppercase text-slate-500">Tournaments</div>
-            <div className="text-sm font-extrabold text-slate-900">{summaryStats.tournamentsCount}</div>
-          </div>
-          <div className="bg-slate-50 rounded-lg px-3 py-2 border border-slate-200/80">
-            <div className="text-[11px] font-bold uppercase text-slate-500">Team Scoring Avg</div>
-            <div className="text-sm font-extrabold text-emerald-800">{summaryStats.scoringAvg}</div>
-          </div>
-          <div className="bg-slate-50 rounded-lg px-3 py-2 border border-slate-200/80">
-            <div className="text-[11px] font-bold uppercase text-slate-500">Low 18-Hole Round</div>
-            <div className="text-sm font-extrabold text-slate-900">
-              {summaryStats.lowRound
-                ? `${summaryStats.lowRound.strokes} (${formatToPar(
-                    summaryStats.lowRound.strokes - summaryStats.lowRound.par
-                  )})`
-                : '—'}
-            </div>
-          </div>
-          <div className="bg-slate-50 rounded-lg px-3 py-2 border border-slate-200/80 col-span-2 sm:col-span-1">
-            <div className="text-[11px] font-bold uppercase text-slate-500">Low Team 18</div>
-            <div className="text-sm font-extrabold text-slate-900">
-              {summaryStats.lowTeamRound ?? '—'}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* --- MAIN WORKSPACE --- */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-        {/* ================================================================= */}
-        {/* SECTION 1: TOURNAMENTS, IMPORTER SLOT, ROSTER & COURSE REGISTRY   */}
-        {/* ================================================================= */}
-        {activeSection === 'ingest' && (
-          <div className="space-y-6">
-            {/* Importer Staging Banner (Ready for Next Step) */}
-            <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-                <div>
-                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                    <Upload className="w-3.5 h-3.5" /> Tournament Scoreboard Importer
-                  </span>
-                  <h2 className="text-lg font-extrabold text-slate-900 mt-1">
-                    Import {gender === 'M' ? "Men's" : "Women's"} Tournament Results
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Supports SIDEARM / Golfstat / Clippd XML box scores, pasted tabular scoreboards, and Count 4-of-5 team lineup tagging.
-                  </p>
-                </div>
-                <div className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg">
-                  Ready for Importer Module Integration
-                </div>
-              </div>
-
-              {activeTournaments.length === 0 ? (
-                <div className="py-10 text-center text-sm text-slate-500">
-                  No {gender === 'M' ? "Men's" : "Women's"} tournaments logged yet for{' '}
-                  <span className="font-bold text-slate-700">{selectedSeason}</span>. Once we wire the importer next, parsed tournaments and round-by-round leaderboards will populate here.
-                </div>
-              ) : (
-                <div className="mt-4 space-y-2">
-                  {activeTournaments.map((t) => (
-                    <div
-                      key={t.id}
-                      className="flex items-center justify-between p-3 rounded-lg border border-slate-200 bg-slate-50"
-                    >
-                      <div>
-                        <div className="font-bold text-slate-900">{t.name}</div>
-                        <div className="text-xs text-slate-500">
-                          {formatDateMDYYYY(t.startDate)} • {t.term} • Place: {t.teamPlace || '—'}
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-slate-400" />
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Two-Column Grid: Roster Manager + Course Par/Yardage Registry */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Canonical Roster Manager (Strictly filtered by gender) */}
-              <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                    <Users className="w-4 h-4 text-emerald-700" />
-                    {gender === 'M' ? "Men's" : "Women's"} Canonical Roster ({activeRoster.length})
-                  </h3>
-                  <span className="text-[11px] font-bold text-slate-400 uppercase">Sorted Last Name</span>
-                </div>
-
-                <form onSubmit={handleAddPlayer} className="grid grid-cols-12 gap-2 mb-4">
-                  <input
-                    type="text"
-                    placeholder="First Name"
-                    value={newPlayer.firstName}
-                    onChange={(e) => setNewPlayer({ ...newPlayer, firstName: e.target.value })}
-                    className="col-span-4 text-xs border border-slate-300 rounded-lg px-2.5 py-2"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Last Name"
-                    value={newPlayer.lastName}
-                    onChange={(e) => setNewPlayer({ ...newPlayer, lastName: e.target.value })}
-                    className="col-span-4 text-xs border border-slate-300 rounded-lg px-2.5 py-2"
-                  />
-                  <select
-                    value={newPlayer.classYear}
-                    onChange={(e) => setNewPlayer({ ...newPlayer, classYear: e.target.value })}
-                    className="col-span-2 text-xs border border-slate-300 rounded-lg px-2 py-2"
-                  >
-                    <option value="Fr.">Fr.</option>
-                    <option value="So.">So.</option>
-                    <option value="Jr.">Jr.</option>
-                    <option value="Sr.">Sr.</option>
-                    <option value="Gr.">Gr.</option>
-                  </select>
-                  <button
-                    type="submit"
-                    style={{ backgroundColor: THEME.headerBg }}
-                    className="col-span-2 text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1 hover:opacity-95"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add
-                  </button>
-                </form>
-
-                <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-                  {activeRoster.map((p) => (
-                    <div
-                      key={p.id}
-                      className="flex items-center justify-between px-3 py-2 text-xs bg-white hover:bg-slate-50"
-                    >
-                      <div className="font-bold text-slate-800">
-                        {p.lastName}, {p.firstName}{' '}
-                        <span className="text-slate-400 font-semibold ml-1">({p.classYear})</span>
-                      </div>
-                      <button
-                        onClick={() => handleDeletePlayer(p.id)}
-                        className="text-slate-400 hover:text-red-600 p-1"
-                        title="Remove golfer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Shared Course Registry (Separate Men's & Women's Par/Yardage) */}
-              <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                    <MapPin className="w-4 h-4 text-emerald-700" />
-                    Course & Tee-Set Registry ({courses.length})
-                  </h3>
-                  <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-                    Active Tee: {gender === 'M' ? "Men's Par" : "Women's Par"}
-                  </span>
-                </div>
-
-                <form onSubmit={handleAddCourse} className="space-y-2 mb-4">
-                  <div className="grid grid-cols-12 gap-2">
-                    <input
-                      type="text"
-                      placeholder="Course Name (e.g., Hanover CC)"
-                      value={newCourse.name}
-                      onChange={(e) => setNewCourse({ ...newCourse, name: e.target.value })}
-                      className="col-span-7 text-xs border border-slate-300 rounded-lg px-2.5 py-2"
-                    />
-                    <input
-                      type="text"
-                      placeholder="City, State"
-                      value={newCourse.city}
-                      onChange={(e) => setNewCourse({ ...newCourse, city: e.target.value })}
-                      className="col-span-5 text-xs border border-slate-300 rounded-lg px-2.5 py-2"
-                    />
-                  </div>
-                  <div className="grid grid-cols-12 gap-2 items-center">
-                    <div className="col-span-5 flex items-center gap-1.5">
-                      <span className="text-[11px] font-bold text-slate-500">M Par/Yds:</span>
-                      <input
-                        type="number"
-                        value={newCourse.menPar}
-                        onChange={(e) => setNewCourse({ ...newCourse, menPar: e.target.value })}
-                        className="w-12 text-xs border border-slate-300 rounded px-1.5 py-1.5"
-                      />
-                      <input
-                        type="number"
-                        placeholder="6600"
-                        value={newCourse.menYardage}
-                        onChange={(e) => setNewCourse({ ...newCourse, menYardage: e.target.value })}
-                        className="w-16 text-xs border border-slate-300 rounded px-1.5 py-1.5"
-                      />
-                    </div>
-                    <div className="col-span-5 flex items-center gap-1.5">
-                      <span className="text-[11px] font-bold text-slate-500">W Par/Yds:</span>
-                      <input
-                        type="number"
-                        value={newCourse.womenPar}
-                        onChange={(e) => setNewCourse({ ...newCourse, womenPar: e.target.value })}
-                        className="w-12 text-xs border border-slate-300 rounded px-1.5 py-1.5"
-                      />
-                      <input
-                        type="number"
-                        placeholder="5800"
-                        value={newCourse.womenYardage}
-                        onChange={(e) => setNewCourse({ ...newCourse, womenYardage: e.target.value })}
-                        className="w-16 text-xs border border-slate-300 rounded px-1.5 py-1.5"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      style={{ backgroundColor: THEME.headerBg }}
-                      className="col-span-2 text-white text-xs font-bold rounded-lg py-2 flex items-center justify-center gap-1"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Save
-                    </button>
-                  </div>
-                </form>
-
-                <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-                  {courses.map((c) => (
-                    <div key={c.id} className="px-3 py-2 text-xs flex items-center justify-between">
-                      <div>
-                        <div className="font-bold text-slate-800">{c.name}</div>
-                        <div className="text-[11px] text-slate-500">{c.city}</div>
-                      </div>
-                      <div className="text-right">
-                        <span className="font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-                          {gender === 'M'
-                            ? `Par ${c.menPar}${c.menYardage ? ` • ${c.menYardage} yds` : ''}`
-                            : `Par ${c.womenPar}${c.womenYardage ? ` • ${c.womenYardage} yds` : ''}`}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ================================================================= */}
-        {/* SECTION 2: RECORD BOOK & TOP-10 LISTS                             */}
-        {/* ================================================================= */}
-        {activeSection === 'records' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
-              <h2 className="text-base font-extrabold text-slate-900 mb-3 flex items-center gap-2">
-                <Trophy className="w-4 h-4 text-amber-500" />
-                {gender === 'M' ? "Men's" : "Women's"} Low 18-Hole Individual Rounds (Top 10)
-              </h2>
-              {recordBook.low18.length === 0 ? (
-                <p className="text-xs text-slate-500 py-6 text-center">
-                  No rounds recorded yet for {gender === 'M' ? "Men's Golf" : "Women's Golf"}.
-                </p>
-              ) : (
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 text-slate-500 uppercase border-b">
-                    <tr>
-                      <th className="py-2 px-2">#</th>
-                      <th className="py-2 px-2">Player</th>
-                      <th className="py-2 px-2">Score</th>
-                      <th className="py-2 px-2">vs Par</th>
-                      <th className="py-2 px-2">Tournament</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {recordBook.low18.map((r, idx) => (
-                      <tr key={r.id}>
-                        <td className="py-2 px-2 font-bold text-slate-400">{idx + 1}</td>
-                        <td className="py-2 px-2 font-bold text-slate-900">
-                          {r.player ? `${r.player.firstName} ${r.player.lastName}` : 'Unknown'}
-                        </td>
-                        <td className="py-2 px-2 font-extrabold text-emerald-800">{r.strokes}</td>
-                        <td className="py-2 px-2 font-bold">{formatToPar(r.toPar)}</td>
-                        <td className="py-2 px-2 text-slate-500">{r.tournament?.name || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-
-            <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
-              <h2 className="text-base font-extrabold text-slate-900 mb-3 flex items-center gap-2">
-                <TrendingDown className="w-4 h-4 text-emerald-600" />
-                {gender === 'M' ? "Men's" : "Women's"} Career Scoring Average Leaders
-              </h2>
-              {recordBook.careerAvgs.length === 0 ? (
-                <p className="text-xs text-slate-500 py-6 text-center">
-                  Career scoring averages will populate automatically once rounds are imported.
-                </p>
-              ) : (
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 text-slate-500 uppercase border-b">
-                    <tr>
-                      <th className="py-2 px-2">#</th>
-                      <th className="py-2 px-2">Player</th>
-                      <th className="py-2 px-2">Rds</th>
-                      <th className="py-2 px-2">Avg</th>
-                      <th className="py-2 px-2">Low</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {recordBook.careerAvgs.map((row, idx) => (
-                      <tr key={row.player?.id || idx}>
-                        <td className="py-2 px-2 font-bold text-slate-400">{idx + 1}</td>
-                        <td className="py-2 px-2 font-bold text-slate-900">
-                          {row.player ? `${row.player.firstName} ${row.player.lastName}` : 'Unknown'}
-                        </td>
-                        <td className="py-2 px-2">{row.rounds}</td>
-                        <td className="py-2 px-2 font-extrabold text-emerald-800">{row.avg.toFixed(2)}</td>
-                        <td className="py-2 px-2 font-bold">{row.low}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* ================================================================= */}
-        {/* SECTION 3: PLAYER PROFILES & CAREER LOGS                          */}
-        {/* ================================================================= */}
-        {activeSection === 'players' && (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-              <h2 className="text-base font-extrabold text-slate-900">
-                {gender === 'M' ? "Men's" : "Women's"} Career Golfer Profile
-              </h2>
-              <select
-                value={selectedPlayerId}
-                onChange={(e) => setSelectedPlayerId(e.target.value)}
-                className="text-xs font-bold border border-slate-300 rounded-lg px-3 py-2 min-w-[240px]"
-              >
-                <option value="">-- Select Student-Athlete --</option>
-                {activeRoster.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.lastName}, {p.firstName} ({p.classYear})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="py-10 text-center text-xs text-slate-500">
-              {selectedPlayerId
-                ? 'Season-by-season round logs, par-or-better counts, and Top-10 finishes will appear here once rounds are imported.'
-                : 'Select a golfer from the canonical roster above to inspect their career scoring log.'}
-            </div>
-          </div>
-        )}
-
-        {/* ================================================================= */}
-        {/* SECTION 4: POST-TOURNAMENT RECAP & MILESTONE DETECTOR             */}
-        {/* ================================================================= */}
-        {activeSection === 'recap' && (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
-            <h2 className="text-base font-extrabold text-slate-900 mb-2">
-              {gender === 'M' ? "Men's" : "Women's"} Post-Round Recap & Milestone Feed
-            </h2>
-            <p className="text-xs text-slate-500">
-              Automatically flags collegiate low-round PRs, par-or-better rounds, team low rounds, and Top-10 record book entries after each tournament import.
-            </p>
-          </div>
-        )}
-
-        {/* ================================================================= */}
-        {/* SECTION 5: INDESIGN TAB-DELIMITED & BROADCAST EXPORTS             */}
-        {/* ================================================================= */}
-        {activeSection === 'export' && (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-base font-extrabold text-slate-900">
-                  Adobe InDesign Tab-Delimited Season Stats ({gender === 'M' ? "Men's" : "Women's"})
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Formatted with plain-text tabs to paste directly into your InDesign meet/game notes paragraph styles.
-                </p>
-              </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* STRICT MEN'S / WOMEN'S PROGRAM SWITCHER */}
+            <div className="bg-emerald-900/90 p-0.5 rounded-lg border border-emerald-700/80 flex items-center">
               <button
-                onClick={() => copyToClipboard('indesign', inDesignExportText)}
-                style={{ backgroundColor: THEME.headerBg }}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-white px-3.5 py-2 rounded-lg hover:opacity-95"
+                type="button"
+                onClick={() => {
+                  setGender('M');
+                  setGlobalSearch('');
+                  setInspectedAthlete(null);
+                }}
+                className={`px-2.5 py-1 rounded-md text-xs font-extrabold transition cursor-pointer ${
+                  gender === 'M'
+                    ? 'bg-amber-400 text-emerald-950 shadow-sm'
+                    : 'text-emerald-200 hover:text-white'
+                }`}
               >
-                {copiedKey === 'indesign' ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied!
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" /> Copy Tab-Delimited Table
-                  </>
-                )}
+                Men&apos;s Golf
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGender('W');
+                  setGlobalSearch('');
+                  setInspectedAthlete(null);
+                }}
+                className={`px-2.5 py-1 rounded-md text-xs font-extrabold transition cursor-pointer ${
+                  gender === 'W'
+                    ? 'bg-amber-400 text-emerald-950 shadow-sm'
+                    : 'text-emerald-200 hover:text-white'
+                }`}
+              >
+                Women&apos;s Golf
               </button>
             </div>
 
-            <pre className="bg-slate-900 text-emerald-200 text-xs p-4 rounded-lg overflow-x-auto font-mono leading-relaxed">
-              {inDesignExportText}
-            </pre>
+            {/* Global Golfer Quick Search */}
+            <div className="relative hidden md:block w-52">
+              <span className="pointer-events-none absolute left-2.5 top-2 text-emerald-300/70">
+                <Search className="h-3.5 w-3.5" />
+              </span>
+              <input
+                type="text"
+                value={globalSearch}
+                onChange={(e) => setGlobalSearch(e.target.value)}
+                placeholder={`Search ${gender === 'M' ? "men's" : "women's"} golfer...`}
+                className="w-full rounded-lg border border-emerald-800 bg-emerald-900/70 py-1.5 pl-8 pr-3 text-xs text-white placeholder-emerald-300/70 focus:border-amber-400 focus:bg-emerald-900 focus:outline-none"
+              />
+              {globalSearchResults.length > 0 && (
+                <div className="absolute right-0 z-40 mt-1 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-xl">
+                  {globalSearchResults.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => {
+                        setInspectedAthlete(a);
+                        setGlobalSearch('');
+                      }}
+                      className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs last:border-none hover:bg-emerald-50"
+                    >
+                      <div>
+                        <div className="font-bold text-emerald-950">{a.name}</div>
+                        {a.pronunciation && (
+                          <div className="text-[10px] italic text-slate-500">
+                            ({a.pronunciation})
+                          </div>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        {a.classYear || ''}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Cloud Sync Status Button */}
+            <button
+              type="button"
+              onClick={fetchFromFirebase}
+              disabled={loading}
+              title="Sync Men's and Women's Golf records"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
+                cloudStatus === 'synced'
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
+                  : cloudStatus === 'syncing'
+                  ? 'bg-emerald-900 text-emerald-200 border-emerald-800'
+                  : 'bg-rose-500/15 text-rose-300 border-rose-500/30 hover:bg-rose-500/25'
+              }`}
+            >
+              {cloudStatus === 'synced' ? (
+                <>
+                  <Cloud className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>
+                    Cloud Synced ({genderRoster.length} / {allGenderRounds.length})
+                  </span>
+                </>
+              ) : cloudStatus === 'syncing' ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                  <span>Syncing...</span>
+                </>
+              ) : (
+                <>
+                  <CloudOff className="w-3.5 h-3.5 text-rose-400" />
+                  <span>Cloud Error</span>
+                </>
+              )}
+            </button>
+
+            {/* Return to Landing Button */}
+            {activePillar !== 'home' && (
+              <button
+                type="button"
+                onClick={() => setActivePillar('home')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-emerald-900 hover:bg-emerald-800 text-emerald-100 border border-emerald-700 transition cursor-pointer"
+              >
+                <Home className="w-4 h-4 text-amber-400" />
+                <span>Command Hub</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* PILLAR NAVIGATION SUB-BAR */}
+        {activePillar !== 'home' && (
+          <div className="bg-black/30 border-t border-emerald-900/80 overflow-x-auto">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-1 py-1.5 text-xs font-semibold whitespace-nowrap">
+              {[
+                {
+                  id: 'master',
+                  label: '1. Master Data',
+                  icon: Database,
+                  activeClass: 'bg-cyan-600 text-white shadow-sm'
+                },
+                {
+                  id: 'ingest',
+                  label: '2. Tournament Ingestion',
+                  icon: Upload,
+                  activeClass: 'bg-amber-500 text-slate-950 shadow-sm'
+                },
+                {
+                  id: 'boxscores',
+                  label: '3. Event Scorecards',
+                  icon: ClipboardList,
+                  activeClass: 'bg-indigo-600 text-white shadow-sm'
+                },
+                {
+                  id: 'stats',
+                  label: '4. Season & Career',
+                  icon: Layers,
+                  activeClass: 'bg-emerald-600 text-white shadow-sm'
+                },
+                {
+                  id: 'records',
+                  label: '5. Record Book',
+                  icon: Trophy,
+                  activeClass: 'bg-rose-600 text-white shadow-sm'
+                }
+              ].map((nav) => {
+                const active = activePillar === nav.id;
+                const IconComponent = nav.icon;
+                return (
+                  <button
+                    key={nav.id}
+                    type="button"
+                    onClick={() => setActivePillar(nav.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                      active
+                        ? nav.activeClass
+                        : 'text-emerald-200/80 hover:text-white hover:bg-emerald-900/70'
+                    }`}
+                  >
+                    <IconComponent className="w-3.5 h-3.5" />
+                    <span>{nav.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
+      </header>
+
+      {/* STATUS BANNER */}
+      {statusBanner && (
+        <div className="bg-amber-50 border-b border-amber-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center justify-between text-xs font-medium text-amber-950">
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 className="h-4 w-4 text-amber-700" />
+              {statusBanner}
+            </span>
+            <button
+              type="button"
+              onClick={() => setStatusBanner('')}
+              className="text-amber-800 hover:text-amber-950 p-0.5 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ATHLETE QUICK INSPECT MODAL */}
+      {inspectedAthlete && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-5 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-extrabold text-emerald-950">
+                    {inspectedAthlete.name}
+                  </h3>
+                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-900">
+                    {inspectedAthlete.gender === 'M' ? "Men's Golf" : "Women's Golf"}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {inspectedAthlete.classYear || 'Class N/A'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedAthlete(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="text-xs space-y-1.5 text-slate-700">
+              <div>
+                <strong>Pronunciation:</strong> {inspectedAthlete.pronunciation || '—'}
+              </div>
+              <div>
+                <strong>Hometown:</strong> {inspectedAthlete.hometown || '—'}
+              </div>
+              <div>
+                <strong>High School:</strong> {inspectedAthlete.highSchool || '—'}
+              </div>
+              <div>
+                <strong>Major:</strong> {inspectedAthlete.major || '—'}
+              </div>
+              <div>
+                <strong>Seasons:</strong>{' '}
+                {(inspectedAthlete.seasons || []).join(', ') || '—'}
+              </div>
+              <div>
+                <strong>Scoreboard Aliases:</strong>{' '}
+                {(inspectedAthlete.aliases || []).join(', ') || '—'}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* MAIN WORKSPACE                                                      */}
+      {/* =================================================================== */}
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex-1">
+        {activePillar === 'home' ? (
+          <FivePillarLandingPage
+            gender={gender}
+            seasons={seasons}
+            selectedSeason={selectedSeason}
+            setSelectedSeason={setSelectedSeason}
+            termFilter={termFilter}
+            setTermFilter={setTermFilter}
+            seasonRoster={seasonRoster}
+            seasonComps={seasonComps}
+            seasonRounds={seasonRounds}
+            golfStats={golfStats}
+            onOpenPillar={(pillarId, subSection) => {
+              if (subSection) setMasterSection(subSection);
+              setActivePillar(pillarId);
+            }}
+          />
+        ) : activePillar === 'master' ? (
+          <MasterDataSection
+            gender={gender}
+            seasons={seasons}
+            selectedSeason={selectedSeason}
+            setSelectedSeason={setSelectedSeason}
+            masterSection={masterSection}
+            setMasterSection={setMasterSection}
+            genderRoster={genderRoster}
+            courses={courses}
+            seasonComps={seasonComps}
+            confirmDeleteId={confirmDeleteId}
+            setConfirmDeleteId={setConfirmDeleteId}
+            onAddPlayer={handleAddPlayer}
+            onDeletePlayer={handleDeletePlayer}
+            onAddCourse={handleAddCourse}
+            onAddTournament={handleAddTournament}
+          />
+        ) : activePillar === 'ingest' ? (
+          <TournamentIngestionSection
+            gender={gender}
+            selectedSeason={selectedSeason}
+            seasonComps={seasonComps}
+            genderRoster={genderRoster}
+            courses={courses}
+            onAddSingleRound={handleAddSingleRound}
+            onGoToSchedule={() => {
+              setMasterSection('schedule');
+              setActivePillar('master');
+            }}
+          />
+        ) : activePillar === 'boxscores' ? (
+          <EventScorecardsSection
+            gender={gender}
+            seasonComps={seasonComps}
+            seasonRounds={seasonRounds}
+            genderRoster={genderRoster}
+            courses={courses}
+          />
+        ) : activePillar === 'stats' ? (
+          <SeasonCareerCompilerSection
+            gender={gender}
+            selectedSeason={selectedSeason}
+            termFilter={termFilter}
+            genderRoster={genderRoster}
+            seasonRounds={seasonRounds}
+            allGenderRounds={allGenderRounds}
+            onNotify={setStatusBanner}
+          />
+        ) : (
+          <RecordBookSection
+            gender={gender}
+            genderRoster={genderRoster}
+            tournaments={tournaments}
+            allGenderRounds={allGenderRounds}
+          />
+        )}
       </main>
+
+      {/* LANDING PAGE FOOTER WITH COMMAND HUBS LINK */}
+      {activePillar === 'home' && (
+        <footer className="border-t border-slate-200 bg-white mt-auto">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+            <span>Gettysburg College Golf Command Center &bull; mgolf-wgolf-records</span>
+            <a
+              href="https://www.bulletscheduling.online"
+              className="inline-flex items-center gap-1.5 font-bold text-emerald-900 hover:text-emerald-700 transition"
+            >
+              <span>All Sport Command Hubs (bulletscheduling.online)</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
+        </footer>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// 4. FIVE-PILLAR COMMAND HUB LANDING PAGE (MATCHING WRESTLING ARCHITECTURE)
+// ============================================================================
+function FivePillarLandingPage({
+  gender,
+  seasons,
+  selectedSeason,
+  setSelectedSeason,
+  termFilter,
+  setTermFilter,
+  seasonRoster,
+  seasonComps,
+  seasonRounds,
+  golfStats,
+  onOpenPillar
+}) {
+  const programLabel = gender === 'M' ? "Men's Golf" : "Women's Golf";
+
+  const pillars = [
+    {
+      id: 'master',
+      step: 'PILLAR 1',
+      title: 'Master Data & Schedule',
+      subtitle: '8-Field Roster, Course Par/Yardage Registry & Tournaments',
+      description:
+        'Manage Name, Class, Hometown, High School, Major, and Pronunciation, plus shared Course Tee-Set Par/Yardage profiles and seasonal schedules.',
+      icon: Database,
+      metric: `${seasonRoster.length} Golfers • ${seasonComps.length} Events`,
+      actionLabel: 'Open Master Data'
+    },
+    {
+      id: 'ingest',
+      step: 'PILLAR 2',
+      title: 'Tournament & Round Ingestion',
+      subtitle: 'SIDEARM / Golfstat / Clippd Scoreboard & Count 4-of-5 Parser',
+      description:
+        'Import multi-round tournament scoreboards, tag Team Lineup (Count 4-of-5) vs. Individual rounds, and record par-relative scoring.',
+      icon: Upload,
+      metric: `${seasonRounds.length} Rounds Ingested`,
+      actionLabel: 'Open Tournament Ingestion'
+    },
+    {
+      id: 'boxscores',
+      step: 'PILLAR 3',
+      title: 'Event Scorecards & Recaps',
+      subtitle: 'Round-by-Round Leaderboards & Sidearm Box Scores',
+      description:
+        'Review individual and team round-by-round tournament scorecards, dropped 5th-player scores, and recap callouts for gettysburgsports.com.',
+      icon: ClipboardList,
+      metric: `${seasonComps.length} Tournaments Logged`,
+      actionLabel: 'Open Event Scorecards'
+    },
+    {
+      id: 'stats',
+      step: 'PILLAR 4',
+      title: 'Season & Career Compiler',
+      subtitle: 'Scoring Averages, Par-or-Better Rounds & InDesign Export',
+      description:
+        'Compile one-step season and career statistical tables with par-or-better counts, low rounds, and tab-delimited Adobe InDesign exports.',
+      icon: Layers,
+      metric: `${golfStats.parOrBetterCount} Par-or-Better Rds`,
+      actionLabel: 'Open Season & Career Stats'
+    },
+    {
+      id: 'records',
+      step: 'PILLAR 5',
+      title: 'Record Book & Round History',
+      subtitle: 'All-Time Low 18/36/54-Hole Leaderboards & Team Lows',
+      description:
+        `Explore all-time ${programLabel} individual low rounds, team round records, and career scoring average leaderboards.`,
+      icon: BookOpen,
+      metric: '18-Hole • Team Lows • Career Avg',
+      actionLabel: 'Open Record Book'
+    }
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* SEASON SNAPSHOT BAR */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-5 sm:gap-6">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Active {programLabel} Season
+            </div>
+            <div className="mt-1 flex items-center gap-2">
+              <select
+                aria-label="Select Season"
+                value={selectedSeason}
+                onChange={(e) => setSelectedSeason(e.target.value)}
+                className="bg-slate-50 border border-slate-300 rounded-md px-3 py-1.5 text-sm font-extrabold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-800"
+              >
+                {seasons.map((s) => (
+                  <option key={s.seasonId} value={s.seasonId}>
+                    {s.label} Season
+                  </option>
+                ))}
+                <option value="ALL">All Seasons</option>
+              </select>
+
+              {/* Fall / Spring Split Pills */}
+              <div className="flex rounded-md border border-slate-300 overflow-hidden text-xs font-bold">
+                {['ALL', 'FALL', 'SPRING'].map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setTermFilter(t)}
+                    className={`px-2.5 py-1.5 transition cursor-pointer ${
+                      termFilter === t
+                        ? 'bg-emerald-900 text-white'
+                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="h-9 w-px bg-slate-200 hidden sm:block" />
+
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Scoring Avg
+            </div>
+            <div className="text-xl font-black text-emerald-900">
+              {golfStats.scoringAvg}{' '}
+              <span className="text-xs font-semibold text-slate-500">
+                ({golfStats.roundsCount} rds)
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Low 18-Hole Round
+            </div>
+            <div className="text-xl font-black text-slate-900">
+              {golfStats.lowRound ? (
+                <>
+                  {golfStats.lowRound.strokes}{' '}
+                  <span className="text-xs font-bold text-emerald-700">
+                    ({formatToPar(golfStats.lowRound.strokes - golfStats.lowRound.par)})
+                  </span>
+                </>
+              ) : (
+                '—'
+              )}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Low Team 18
+            </div>
+            <div className="text-xl font-black text-slate-900">
+              {golfStats.lowTeamRound ?? '—'}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Active Roster
+            </div>
+            <div className="text-xl font-black text-slate-900">
+              {seasonRoster.length}{' '}
+              <span className="text-xs font-semibold text-slate-500">
+                ({seasonComps.length} events)
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenPillar('master', 'roster')}
+            className="inline-flex items-center gap-1.5 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-bold px-3.5 py-2 rounded-md transition cursor-pointer"
+          >
+            <Users className="h-3.5 w-3.5" />
+            Manage Roster
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenPillar('ingest')}
+            className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-3.5 py-2 rounded-md transition cursor-pointer"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Ingest Rounds
+          </button>
+        </div>
+      </div>
+
+      {/* 5-PILLAR CARD GRID */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        {pillars.map((p) => {
+          const IconComponent = p.icon;
+          return (
+            <div
+              key={p.id}
+              onClick={() => onOpenPillar(p.id)}
+              className="bg-white rounded-xl border border-slate-200 hover:border-emerald-800 shadow-sm hover:shadow-md transition cursor-pointer flex flex-col justify-between overflow-hidden group"
+            >
+              <div>
+                <div
+                  style={{ backgroundColor: '#0B2E1E' }}
+                  className="text-white px-5 py-3.5 border-b-2 border-amber-500 flex items-center justify-between"
+                >
+                  <span className="text-[11px] font-extrabold tracking-wider text-amber-300">
+                    {p.step}
+                  </span>
+                  <span className="text-[10px] font-bold uppercase text-emerald-200/80">
+                    {programLabel}
+                  </span>
+                </div>
+
+                <div className="p-5 space-y-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="h-9 w-9 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-center shrink-0">
+                      <IconComponent className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-extrabold text-slate-900 group-hover:text-emerald-900 transition">
+                        {p.title}
+                      </h2>
+                      <p className="text-xs font-semibold text-slate-500">{p.subtitle}</p>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-slate-600 leading-relaxed pt-1">{p.description}</p>
+                </div>
+              </div>
+
+              <div className="px-5 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-600">{p.metric}</span>
+                <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-900 group-hover:translate-x-0.5 transition">
+                  {p.actionLabel}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 5. PILLAR 1: MASTER DATA (ROSTER, COURSES & TOURNAMENT SCHEDULE)
+// ============================================================================
+function MasterDataSection({
+  gender,
+  seasons,
+  selectedSeason,
+  masterSection,
+  setMasterSection,
+  genderRoster,
+  courses,
+  seasonComps,
+  confirmDeleteId,
+  setConfirmDeleteId,
+  onAddPlayer,
+  onDeletePlayer,
+  onAddCourse,
+  onAddTournament
+}) {
+  const [playerForm, setPlayerForm] = useState({
+    firstName: '',
+    lastName: '',
+    classYear: 'Fr.',
+    hometown: '',
+    highSchool: '',
+    major: '',
+    pronunciation: ''
+  });
+
+  const [courseForm, setCourseForm] = useState({
+    name: '',
+    city: '',
+    menPar: 72,
+    menYardage: '',
+    womenPar: 72,
+    womenYardage: ''
+  });
+
+  const [trnForm, setTrnForm] = useState({
+    name: '',
+    season: selectedSeason === 'ALL' ? '2026-27' : selectedSeason,
+    term: 'FALL',
+    startDate: '',
+    courseId: courses[0]?.id || '',
+    teamPlace: '',
+    totalTeams: ''
+  });
+
+  return (
+    <div className="space-y-5">
+      {/* Sub-navigation tabs */}
+      <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-xl border border-slate-200 shadow-sm">
+        {[
+          { id: 'roster', label: `${gender === 'M' ? "Men's" : "Women's"} Canonical Roster (${genderRoster.length})`, icon: Users },
+          { id: 'courses', label: `Course & Tee Registry (${courses.length})`, icon: MapPin },
+          { id: 'schedule', label: `Tournament Schedule (${seasonComps.length})`, icon: Calendar }
+        ].map((tab) => {
+          const IconComponent = tab.icon;
+          const active = masterSection === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setMasterSection(tab.id)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                active
+                  ? 'bg-emerald-950 text-amber-300 shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <IconComponent className="w-3.5 h-3.5" />
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* SUB-VIEW A: CANONICAL ROSTER */}
+      {masterSection === 'roster' && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-5">
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900">
+              {gender === 'M' ? "Men's Golf" : "Women's Golf"} Canonical Roster
+            </h2>
+            <p className="text-xs text-slate-500">
+              Strictly partitioned by program. Sorted alphabetically by last name.
+            </p>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onAddPlayer(playerForm);
+              setPlayerForm({
+                firstName: '',
+                lastName: '',
+                classYear: 'Fr.',
+                hometown: '',
+                highSchool: '',
+                major: '',
+                pronunciation: ''
+              });
+            }}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200"
+          >
+            <input
+              type="text"
+              required
+              placeholder="First Name *"
+              value={playerForm.firstName}
+              onChange={(e) => setPlayerForm({ ...playerForm, firstName: e.target.value })}
+              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+            />
+            <input
+              type="text"
+              required
+              placeholder="Last Name *"
+              value={playerForm.lastName}
+              onChange={(e) => setPlayerForm({ ...playerForm, lastName: e.target.value })}
+              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+            />
+            <select
+              value={playerForm.classYear}
+              onChange={(e) => setPlayerForm({ ...playerForm, classYear: e.target.value })}
+              className="text-xs border border-slate-300 rounded px-2 py-2 bg-white"
+            >
+              <option value="Fr.">Fr.</option>
+              <option value="So.">So.</option>
+              <option value="Jr.">Jr.</option>
+              <option value="Sr.">Sr.</option>
+              <option value="Gr.">Gr.</option>
+            </select>
+            <input
+              type="text"
+              placeholder="Hometown"
+              value={playerForm.hometown}
+              onChange={(e) => setPlayerForm({ ...playerForm, hometown: e.target.value })}
+              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+            />
+            <input
+              type="text"
+              placeholder="High School"
+              value={playerForm.highSchool}
+              onChange={(e) => setPlayerForm({ ...playerForm, highSchool: e.target.value })}
+              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+            />
+            <input
+              type="text"
+              placeholder="Major"
+              value={playerForm.major}
+              onChange={(e) => setPlayerForm({ ...playerForm, major: e.target.value })}
+              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+            />
+            <input
+              type="text"
+              placeholder="Pronunciation"
+              value={playerForm.pronunciation}
+              onChange={(e) => setPlayerForm({ ...playerForm, pronunciation: e.target.value })}
+              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+            />
+            <button
+              type="submit"
+              className="bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold rounded px-3 py-2 inline-flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add Golfer
+            </button>
+          </form>
+
+          <div className="overflow-x-auto border border-slate-200 rounded-lg">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 text-slate-600 uppercase border-b border-slate-200">
+                <tr>
+                  <th className="py-2.5 px-3">Student-Athlete</th>
+                  <th className="py-2.5 px-3">Cl.</th>
+                  <th className="py-2.5 px-3">Hometown / High School</th>
+                  <th className="py-2.5 px-3">Major</th>
+                  <th className="py-2.5 px-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {genderRoster.map((p) => (
+                  <tr key={p.id} className="hover:bg-slate-50">
+                    <td className="py-2.5 px-3 font-bold text-slate-900">
+                      {p.lastName}, {p.firstName}
+                      {p.pronunciation && (
+                        <span className="ml-1.5 text-[11px] font-normal italic text-slate-400">
+                          ({p.pronunciation})
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 font-semibold text-slate-600">{p.classYear}</td>
+                    <td className="py-2.5 px-3 text-slate-600">
+                      {p.hometown || '—'} {p.highSchool ? `(${p.highSchool})` : ''}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600">{p.major || '—'}</td>
+                    <td className="py-2.5 px-3 text-right">
+                      {confirmDeleteId === p.id ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onDeletePlayer(p.id)}
+                            className="text-[11px] font-bold bg-rose-600 text-white px-2 py-0.5 rounded cursor-pointer"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="text-[11px] font-bold bg-slate-200 text-slate-700 px-2 py-0.5 rounded cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(p.id)}
+                          className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer"
+                          title="Remove golfer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-VIEW B: COURSE & TEE-SET REGISTRY */}
+      {masterSection === 'courses' && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-5">
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900">
+              Shared Course &amp; Tee-Set Par Registry
+            </h2>
+            <p className="text-xs text-slate-500">
+              Stores separate Men&apos;s and Women&apos;s course par and yardages for accurate +/- Par math.
+            </p>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onAddCourse(courseForm);
+              setCourseForm({
+                name: '',
+                city: '',
+                menPar: 72,
+                menYardage: '',
+                womenPar: 72,
+                womenYardage: ''
+              });
+            }}
+            className="grid grid-cols-1 sm:grid-cols-6 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200"
+          >
+            <input
+              type="text"
+              required
+              placeholder="Course Name *"
+              value={courseForm.name}
+              onChange={(e) => setCourseForm({ ...courseForm, name: e.target.value })}
+              className="sm:col-span-2 text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+            />
+            <input
+              type="text"
+              placeholder="City, State"
+              value={courseForm.city}
+              onChange={(e) => setCourseForm({ ...courseForm, city: e.target.value })}
+              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+            />
+            <div className="flex items-center gap-1">
+              <span className="text-[11px] font-bold text-slate-500">M Par:</span>
+              <input
+                type="number"
+                value={courseForm.menPar}
+                onChange={(e) => setCourseForm({ ...courseForm, menPar: e.target.value })}
+                className="w-14 text-xs border border-slate-300 rounded px-2 py-2 bg-white"
+              />
+              <input
+                type="number"
+                placeholder="Yds"
+                value={courseForm.menYardage}
+                onChange={(e) => setCourseForm({ ...courseForm, menYardage: e.target.value })}
+                className="w-20 text-xs border border-slate-300 rounded px-2 py-2 bg-white"
+              />
+            </div>
+            <div className="flex items-center gap-1">
+              <span className="text-[11px] font-bold text-slate-500">W Par:</span>
+              <input
+                type="number"
+                value={courseForm.womenPar}
+                onChange={(e) => setCourseForm({ ...courseForm, womenPar: e.target.value })}
+                className="w-14 text-xs border border-slate-300 rounded px-2 py-2 bg-white"
+              />
+              <input
+                type="number"
+                placeholder="Yds"
+                value={courseForm.womenYardage}
+                onChange={(e) => setCourseForm({ ...courseForm, womenYardage: e.target.value })}
+                className="w-20 text-xs border border-slate-300 rounded px-2 py-2 bg-white"
+              />
+            </div>
+            <button
+              type="submit"
+              className="bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold rounded px-3 py-2 inline-flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" /> Save Course
+            </button>
+          </form>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {courses.map((c) => (
+              <div key={c.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                <div className="font-extrabold text-slate-900 text-sm">{c.name}</div>
+                <div className="text-xs text-slate-500">{c.city || 'Location N/A'}</div>
+                <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
+                  <span className="font-bold text-emerald-900">
+                    Men: Par {c.menPar} {c.menYardage ? `(${c.menYardage} yds)` : ''}
+                  </span>
+                  <span className="font-bold text-amber-800">
+                    Women: Par {c.womenPar} {c.womenYardage ? `(${c.womenYardage} yds)` : ''}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* SUB-VIEW C: TOURNAMENT SCHEDULE */}
+      {masterSection === 'schedule' && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-5">
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900">
+              {gender === 'M' ? "Men's Golf" : "Women's Golf"} Tournament Schedule
+            </h2>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onAddTournament(trnForm);
+              setTrnForm({ ...trnForm, name: '', startDate: '', teamPlace: '', totalTeams: '' });
+            }}
+            className="grid grid-cols-1 sm:grid-cols-6 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200"
+          >
+            <input
+              type="text"
+              required
+              placeholder="Tournament Name *"
+              value={trnForm.name}
+              onChange={(e) => setTrnForm({ ...trnForm, name: e.target.value })}
+              className="sm:col-span-2 text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+            />
+            <select
+              value={trnForm.season}
+              onChange={(e) => setTrnForm({ ...trnForm, season: e.target.value })}
+              className="text-xs border border-slate-300 rounded px-2 py-2 bg-white"
+            >
+              {seasons.map((s) => (
+                <option key={s.seasonId} value={s.seasonId}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={trnForm.term}
+              onChange={(e) => setTrnForm({ ...trnForm, term: e.target.value })}
+              className="text-xs border border-slate-300 rounded px-2 py-2 bg-white"
+            >
+              <option value="FALL">Fall</option>
+              <option value="SPRING">Spring</option>
+            </select>
+            <select
+              value={trnForm.courseId}
+              onChange={(e) => setTrnForm({ ...trnForm, courseId: e.target.value })}
+              className="text-xs border border-slate-300 rounded px-2 py-2 bg-white"
+            >
+              {courses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="submit"
+              className="bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold rounded px-3 py-2 inline-flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add Event
+            </button>
+          </form>
+
+          <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+            {seasonComps.map((t) => {
+              const crs = courses.find((c) => c.id === t.courseId);
+              return (
+                <div key={t.id} className="p-3 flex items-center justify-between text-xs bg-white">
+                  <div>
+                    <div className="font-bold text-slate-900">{t.name}</div>
+                    <div className="text-slate-500">
+                      {formatDateMDYYYY(t.startDate)} &bull; {t.term} &bull; {crs?.name || 'Course TBD'}
+                    </div>
+                  </div>
+                  <span className="font-extrabold text-emerald-900 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded">
+                    Finish: {t.teamPlace || 'TBD'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// 6. PILLAR 2: TOURNAMENT & ROUND INGESTION (STAGING + QUICK TEST ENTRY)
+// ============================================================================
+function TournamentIngestionSection({
+  gender,
+  seasonComps,
+  genderRoster,
+  courses,
+  onAddSingleRound,
+  onGoToSchedule
+}) {
+  const [quickRound, setQuickRound] = useState({
+    tournamentId: seasonComps[0]?.id || '',
+    playerId: genderRoster[0]?.id || '',
+    roundNum: 1,
+    strokes: '',
+    role: 'team',
+    counted: true
+  });
+
+  return (
+    <div className="space-y-6">
+      {/* Importer Staging Header */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-full">
+              <Upload className="w-3.5 h-3.5" /> Pillar 2 &bull; Scoreboard &amp; XML Importer
+            </span>
+            <h2 className="text-lg font-extrabold text-slate-900 mt-1">
+              Ingest {gender === 'M' ? "Men's Golf" : "Women's Golf"} Tournament Results
+            </h2>
+            <p className="text-xs text-slate-500">
+              Ready to wire your SIDEARM XML, Golfstat/Clippd leaderboard paste, or CSV tournament parser.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onGoToSchedule}
+            className="text-xs font-bold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-2 rounded-lg cursor-pointer"
+          >
+            + Add Tournament to Schedule First
+          </button>
+        </div>
+
+        {/* Quick Single-Round Logger to Test Live Stats */}
+        <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-3">
+          <div className="text-xs font-extrabold text-slate-800 uppercase tracking-wide">
+            Quick Single-Round Entry (Live Metric Tester)
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!quickRound.tournamentId || !quickRound.playerId || !quickRound.strokes) return;
+              onAddSingleRound(quickRound);
+              setQuickRound({ ...quickRound, strokes: '' });
+            }}
+            className="grid grid-cols-1 sm:grid-cols-6 gap-2"
+          >
+            <select
+              value={quickRound.tournamentId}
+              onChange={(e) => setQuickRound({ ...quickRound, tournamentId: e.target.value })}
+              className="sm:col-span-2 text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+            >
+              <option value="">-- Select Tournament --</option>
+              {seasonComps.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={quickRound.playerId}
+              onChange={(e) => setQuickRound({ ...quickRound, playerId: e.target.value })}
+              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+            >
+              <option value="">-- Select Golfer --</option>
+              {genderRoster.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.lastName}, {p.firstName}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={quickRound.roundNum}
+              onChange={(e) => setQuickRound({ ...quickRound, roundNum: Number(e.target.value) })}
+              className="text-xs border border-slate-300 rounded px-2 py-2 bg-white"
+            >
+              <option value={1}>Round 1</option>
+              <option value={2}>Round 2</option>
+              <option value={3}>Round 3</option>
+            </select>
+
+            <input
+              type="number"
+              required
+              min="55"
+              max="140"
+              placeholder="Strokes (e.g. 71)"
+              value={quickRound.strokes}
+              onChange={(e) => setQuickRound({ ...quickRound, strokes: e.target.value })}
+              className="text-xs border border-slate-300 rounded px-2.5 py-2 bg-white"
+            />
+
+            <button
+              type="submit"
+              className="bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold rounded px-3 py-2 cursor-pointer"
+            >
+              Log Round
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 7. PILLAR 3: EVENT SCORECARDS & RECAPS
+// ============================================================================
+function EventScorecardsSection({ gender, seasonComps, seasonRounds, genderRoster, courses }) {
+  const playerMap = useMemo(() => Object.fromEntries(genderRoster.map((p) => [p.id, p])), [genderRoster]);
+
+  return (
+    <div className="space-y-5">
+      {seasonComps.length === 0 ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+          No tournaments found for {gender === 'M' ? "Men's Golf" : "Women's Golf"} in this filter.
+        </div>
+      ) : (
+        seasonComps.map((t) => {
+          const crs = courses.find((c) => c.id === t.courseId);
+          const tRounds = seasonRounds.filter((r) => r.tournamentId === t.id);
+
+          // Group by player
+          const byPlayer = {};
+          tRounds.forEach((r) => {
+            if (!byPlayer[r.playerId]) byPlayer[r.playerId] = {};
+            byPlayer[r.playerId][r.roundNum] = r;
+          });
+
+          const rows = Object.entries(byPlayer)
+            .map(([pid, rMap]) => {
+              const r1 = rMap[1]?.strokes ?? null;
+              const r2 = rMap[2]?.strokes ?? null;
+              const r3 = rMap[3]?.strokes ?? null;
+              const total = (r1 || 0) + (r2 || 0) + (r3 || 0);
+              const totalPar =
+                (rMap[1]?.par || 0) + (rMap[2]?.par || 0) + (rMap[3]?.par || 0);
+              return {
+                player: playerMap[pid],
+                r1,
+                r2,
+                r3,
+                total,
+                toPar: total - totalPar
+              };
+            })
+            .sort((a, b) => a.total - b.total);
+
+          return (
+            <div key={t.id} className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+              <div
+                style={{ backgroundColor: '#0B2E1E' }}
+                className="text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 border-b-2 border-amber-500"
+              >
+                <div>
+                  <h3 className="text-sm font-extrabold">{t.name}</h3>
+                  <p className="text-[11px] text-emerald-200">
+                    {formatDateMDYYYY(t.startDate)} &bull; {crs?.name || 'Course TBD'}
+                  </p>
+                </div>
+                <span className="text-xs font-extrabold bg-amber-400 text-emerald-950 px-2.5 py-1 rounded">
+                  Team Finish: {t.teamPlace || '—'}
+                </span>
+              </div>
+
+              <div className="p-4 overflow-x-auto">
+                {rows.length === 0 ? (
+                  <p className="text-xs text-slate-500">No player rounds logged for this tournament yet.</p>
+                ) : (
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50 text-slate-500 uppercase border-b">
+                      <tr>
+                        <th className="py-2 px-3">Golfer</th>
+                        <th className="py-2 px-3 text-center">R1</th>
+                        <th className="py-2 px-3 text-center">R2</th>
+                        <th className="py-2 px-3 text-center">R3</th>
+                        <th className="py-2 px-3 text-center">Total</th>
+                        <th className="py-2 px-3 text-center">vs Par</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {rows.map((row, i) => (
+                        <tr key={row.player?.id || i}>
+                          <td className="py-2 px-3 font-bold text-slate-900">
+                            {row.player ? `${row.player.firstName} ${row.player.lastName}` : 'Unknown'}
+                          </td>
+                          <td className="py-2 px-3 text-center">{row.r1 ?? '—'}</td>
+                          <td className="py-2 px-3 text-center">{row.r2 ?? '—'}</td>
+                          <td className="py-2 px-3 text-center">{row.r3 ?? '—'}</td>
+                          <td className="py-2 px-3 text-center font-extrabold text-emerald-900">
+                            {row.total}
+                          </td>
+                          <td className="py-2 px-3 text-center font-bold">
+                            {formatToPar(row.toPar)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// 8. PILLAR 4: SEASON & CAREER COMPILER + INDESIGN TAB-DELIMITED EXPORT
+// ============================================================================
+function SeasonCareerCompilerSection({
+  gender,
+  selectedSeason,
+  genderRoster,
+  seasonRounds,
+  onNotify
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const playerStats = useMemo(() => {
+    return genderRoster.map((p) => {
+      const pRounds = seasonRounds.filter((r) => r.playerId === p.id);
+      if (pRounds.length === 0) {
+        return { player: p, rounds: 0, strokes: 0, avg: null, low: null, parOrBetter: 0 };
+      }
+      const strokes = pRounds.reduce((sum, r) => sum + r.strokes, 0);
+      const low = Math.min(...pRounds.map((r) => r.strokes));
+      const parOrBetter = pRounds.filter((r) => r.strokes <= r.par).length;
+      return {
+        player: p,
+        rounds: pRounds.length,
+        strokes,
+        avg: strokes / pRounds.length,
+        low,
+        parOrBetter
+      };
+    });
+  }, [genderRoster, seasonRounds]);
+
+  const inDesignTabText = useMemo(() => {
+    const header = ['Player', 'Cl.', 'Rds.', 'Strokes', 'Avg.', 'Low', 'Par or Better'].join('\t');
+    const lines = playerStats.map((s) =>
+      [
+        s.player.name,
+        s.player.classYear,
+        String(s.rounds),
+        s.rounds > 0 ? String(s.strokes) : '-',
+        s.avg !== null ? s.avg.toFixed(2) : '-',
+        s.low !== null ? String(s.low) : '-',
+        String(s.parOrBetter)
+      ].join('\t')
+    );
+    return [header, ...lines].join('\n');
+  }, [playerStats]);
+
+  return (
+    <div className="space-y-6">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900">
+              {gender === 'M' ? "Men's Golf" : "Women's Golf"} Season Statistics ({selectedSeason})
+            </h2>
+            <p className="text-xs text-slate-500">
+              Individual stroke averages, low 18-hole rounds, and par-or-better totals.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard.writeText(inDesignTabText);
+              setCopied(true);
+              onNotify('Copied tab-delimited InDesign stats table to clipboard.');
+              setTimeout(() => setCopied(false), 2000);
+            }}
+            className="inline-flex items-center gap-1.5 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold px-3.5 py-2 rounded-lg cursor-pointer"
+          >
+            {copied ? <Check className="w-3.5 h-3.5 text-amber-400" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? 'Copied!' : 'Copy InDesign Tab-Delimited Table'}
+          </button>
+        </div>
+
+        <div className="overflow-x-auto border border-slate-200 rounded-lg">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 text-slate-600 uppercase border-b">
+              <tr>
+                <th className="py-2.5 px-3">Student-Athlete</th>
+                <th className="py-2.5 px-3">Cl.</th>
+                <th className="py-2.5 px-3 text-center">Rds.</th>
+                <th className="py-2.5 px-3 text-center">Strokes</th>
+                <th className="py-2.5 px-3 text-center">Avg.</th>
+                <th className="py-2.5 px-3 text-center">Low</th>
+                <th className="py-2.5 px-3 text-center">Par or Better</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {playerStats.map((s) => (
+                <tr key={s.player.id} className="hover:bg-slate-50">
+                  <td className="py-2.5 px-3 font-bold text-slate-900">{s.player.name}</td>
+                  <td className="py-2.5 px-3 text-slate-600">{s.player.classYear}</td>
+                  <td className="py-2.5 px-3 text-center">{s.rounds}</td>
+                  <td className="py-2.5 px-3 text-center">{s.rounds > 0 ? s.strokes : '—'}</td>
+                  <td className="py-2.5 px-3 text-center font-extrabold text-emerald-900">
+                    {s.avg !== null ? s.avg.toFixed(2) : '—'}
+                  </td>
+                  <td className="py-2.5 px-3 text-center font-bold">{s.low ?? '—'}</td>
+                  <td className="py-2.5 px-3 text-center">{s.parOrBetter}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 9. PILLAR 5: RECORD BOOK & ALL-TIME LEADERBOARDS
+// ============================================================================
+function RecordBookSection({ gender, genderRoster, tournaments, allGenderRounds }) {
+  const playerMap = useMemo(() => Object.fromEntries(genderRoster.map((p) => [p.id, p])), [genderRoster]);
+  const trnMap = useMemo(() => Object.fromEntries(tournaments.map((t) => [t.id, t])), [tournaments]);
+
+  const low18 = useMemo(() => {
+    return [...allGenderRounds]
+      .sort((a, b) => a.strokes - b.strokes || a.strokes - a.par - (b.strokes - b.par))
+      .slice(0, 10);
+  }, [allGenderRounds]);
+
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+      <div className="flex items-center gap-2">
+        <Trophy className="w-5 h-5 text-amber-500" />
+        <h2 className="text-base font-extrabold text-slate-900">
+          {gender === 'M' ? "Men's Golf" : "Women's Golf"} All-Time Low 18-Hole Rounds
+        </h2>
+      </div>
+
+      <div className="overflow-x-auto border border-slate-200 rounded-lg">
+        <table className="w-full text-xs text-left">
+          <thead className="bg-slate-50 text-slate-600 uppercase border-b">
+            <tr>
+              <th className="py-2.5 px-3">Rank</th>
+              <th className="py-2.5 px-3">Golfer</th>
+              <th className="py-2.5 px-3 text-center">Score</th>
+              <th className="py-2.5 px-3 text-center">vs Par</th>
+              <th className="py-2.5 px-3">Tournament</th>
+              <th className="py-2.5 px-3">Season</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {low18.map((r, idx) => (
+              <tr key={r.id} className="hover:bg-slate-50">
+                <td className="py-2.5 px-3 font-extrabold text-slate-400">#{idx + 1}</td>
+                <td className="py-2.5 px-3 font-bold text-slate-900">
+                  {playerMap[r.playerId]?.name || 'Unknown'}
+                </td>
+                <td className="py-2.5 px-3 text-center font-extrabold text-emerald-900">
+                  {r.strokes}
+                </td>
+                <td className="py-2.5 px-3 text-center font-bold">
+                  {formatToPar(r.strokes - r.par)}
+                </td>
+                <td className="py-2.5 px-3 text-slate-600">
+                  {trnMap[r.tournamentId]?.name || '—'}
+                </td>
+                <td className="py-2.5 px-3 text-slate-500">{r.season}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
