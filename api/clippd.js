@@ -323,6 +323,51 @@ export default async function handler(req, res) {
       }
     }
 
+    // 4. Diagnostic: If holes are still empty, inspect Clippd's embedded JS chunks/RSC for API or scorecard endpoints
+    let scorecardEndpointHint = '';
+    if (entries.length > 0 && entries.every((e) => !e.holes || e.holes.length !== 18)) {
+      const apiHints = new Set();
+      const urlMatches = `${playerHtml}\n${rscPlayerText}`.match(
+        /https?:\/\/[a-zA-Z0-9.-]*clippd[a-zA-Z0-9./_-]*/g
+      );
+      (urlMatches || []).forEach((u) => {
+        if (!u.includes('.webp') && !u.includes('.png') && !u.includes('.svg')) {
+          apiHints.add(u);
+        }
+      });
+      const routeMatches = `${playerHtml}\n${rscPlayerText}`.match(
+        /\/(?:api|tournaments|scorecard|rounds)[a-zA-Z0-9./_-]{3,80}/g
+      );
+      (routeMatches || []).forEach((r) => apiHints.add(r));
+
+      // Also fetch up to 4 Next.js static JS chunks from playerHtml to uncover the client XHR scorecard endpoint
+      const scriptSrcs = Array.from(
+        new Set(
+          (playerHtml.match(/\/_next\/static\/chunks\/[^"'\\]+\.js/g) || []).slice(0, 6)
+        )
+      );
+      for (const src of scriptSrcs) {
+        try {
+          const jsResp = await fetch(`https://scoreboard.clippd.com${src}`, { headers });
+          if (jsResp.ok) {
+            const jsCode = await jsResp.text();
+            const foundEndpoints = jsCode.match(
+              /(?:https?:\/\/[a-zA-Z0-9.-]*clippd[a-zA-Z0-9./_-]+|\/(?:api|v1|v2|graphql)[a-zA-Z0-9./_-]{2,80})/g
+            );
+            (foundEndpoints || []).forEach((ep) => apiHints.add(ep));
+          }
+        } catch {
+          // skip script fetch error
+        }
+      }
+
+      scorecardEndpointHint = `No 18-hole arrays in SSR; discovered endpoints: ${Array.from(apiHints)
+        .slice(0, 15)
+        .join(' | ')}`;
+    }
+
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+
     return res.status(200).json({
       tournamentId: cleanId,
       teamPlace,
@@ -333,7 +378,7 @@ export default async function handler(req, res) {
       debugNote:
         entries.length === 0
           ? `RSC chunks: ${rscPlayerText.length} bytes, candidate objects: ${candidateObjects.length}, but 0 round entries extracted.`
-          : ''
+          : scorecardEndpointHint
     });
   } catch (err) {
     return res.status(500).json({
