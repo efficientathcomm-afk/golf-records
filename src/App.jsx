@@ -4125,8 +4125,10 @@ function TournamentIngestionSection({
 
     try {
       const res = await withTimeout(
-        fetch(`/api/clippd?tournamentId=${encodeURIComponent(tournamentNum)}`),
-        12000
+        fetch(`/api/clippd?tournamentId=${encodeURIComponent(tournamentNum)}&_t=${Date.now()}`, {
+          cache: 'no-store'
+        }),
+        14000
       );
 
       if (!res.ok) {
@@ -4184,7 +4186,9 @@ function TournamentIngestionSection({
         setStagedRows(withCounted);
         const holeCount = withCounted.filter((r) => r.holes?.length === 18).length;
         setParseFeedback(
-          `Pulled ${withCounted.length} Gettysburg player-round entries from Clippd #${tournamentNum} (${holeCount} with 18-hole cards).`
+          `Pulled ${withCounted.length} Gettysburg player-round entries from Clippd #${tournamentNum} (${holeCount} with 18-hole cards).${
+            payload.debugNote ? ` [${payload.debugNote}]` : ''
+          }`
         );
         return;
       }
@@ -5417,10 +5421,65 @@ function TournamentIngestionSection({
             Already Committed Rounds for {activeTournament.name} (
             {existingRounds.filter((r) => r.tournamentId === activeTournament.id).length})
           </h3>
-          <div className="text-xs text-slate-500">
-            Re-importing the same round for a golfer will cleanly overwrite their previous entry for
-            that round.
-          </div>
+          {existingRounds.filter((r) => r.tournamentId === activeTournament.id).length === 0 ? (
+            <p className="text-xs text-slate-500">
+              No rounds committed to Firestore for this tournament yet.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 uppercase text-slate-500">
+                    <th className="py-2 px-2 text-left">Golfer</th>
+                    <th className="py-2 px-2 text-center">Squad</th>
+                    <th className="py-2 px-2 text-center">Round</th>
+                    <th className="py-2 px-2 text-center">Strokes</th>
+                    <th className="py-2 px-2 text-center">vs Par</th>
+                    <th className="py-2 px-2 text-center">Counted</th>
+                    <th className="py-2 px-2 text-center">18-Hole Card</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {existingRounds
+                    .filter((r) => r.tournamentId === activeTournament.id)
+                    .sort(
+                      (a, b) =>
+                        String(a.squad || 'A').localeCompare(String(b.squad || 'A')) ||
+                        (a.roundNum || 1) - (b.roundNum || 1) ||
+                        (a.strokes || 999) - (b.strokes || 999)
+                    )
+                    .map((r) => {
+                      const golfer = genderRoster.find((p) => p.id === r.playerId);
+                      return (
+                        <tr key={r.id}>
+                          <td className="py-2 px-2 font-bold text-slate-900">
+                            {golfer?.name || r.playerId}
+                          </td>
+                          <td className="py-2 px-2 text-center font-bold">
+                            {r.squad || (r.role === 'ind' ? 'IND' : 'A')}
+                          </td>
+                          <td className="py-2 px-2 text-center">Rd {r.roundNum}</td>
+                          <td className="py-2 px-2 text-center font-extrabold text-emerald-900">
+                            {r.strokes}
+                          </td>
+                          <td className="py-2 px-2 text-center font-semibold">
+                            {formatToPar(r.strokes - r.par)}
+                          </td>
+                          <td className="py-2 px-2 text-center">
+                            {r.counted ? 'Yes' : '—'}
+                          </td>
+                          <td className="py-2 px-2 text-center text-slate-500">
+                            {Array.isArray(r.holes) && r.holes.length === 18
+                              ? '18 Holes Saved'
+                              : 'Round Total Only'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -5428,65 +5487,112 @@ function TournamentIngestionSection({
 }
 
 // ============================================================================
-// 7. PILLAR 3: EVENT SCORECARDS & RECAPS (WITH A/B SQUADS & 18-HOLE EXPAND)
+// 7. PILLAR 3: EVENT SCORECARDS & EXPANDABLE 18-HOLE CARDS
 // ============================================================================
-function EventScorecardsSection({ gender, seasonComps, seasonRounds, genderRoster, courses }) {
+function EventScorecardsSection({
+  gender,
+  seasonComps,
+  seasonRounds,
+  genderRoster,
+  courses
+}) {
+  const [expandedCardKey, setExpandedCardKey] = useState('');
+
   const playerMap = useMemo(
     () => Object.fromEntries(genderRoster.map((p) => [p.id, p])),
     [genderRoster]
   );
-  const [expandedCardKey, setExpandedCardKey] = useState('');
+  const courseMap = useMemo(
+    () => Object.fromEntries(courses.map((c) => [c.id, c])),
+    [courses]
+  );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+        <h2 className="text-base font-extrabold text-slate-900">
+          {gender === 'M' ? "Men's Golf" : "Women's Golf"} Tournament Scorecards &amp; Team Results
+        </h2>
+        <p className="text-xs text-slate-500">
+          Expand any golfer with a saved 18-hole card to inspect Front 9 / Back 9 splits and hole scores.
+        </p>
+      </div>
+
       {seasonComps.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-          No tournaments found for {gender === 'M' ? "Men's Golf" : "Women's Golf"} in this filter.
+          No tournaments scheduled for this season filter.
         </div>
       ) : (
         seasonComps.map((t) => {
-          const crs = courses.find((c) => c.id === t.courseId);
+          const crs = courseMap[t.courseId];
           const tRounds = seasonRounds.filter((r) => r.tournamentId === t.id);
 
-          // Group by player + squad
-          const byPlayer = {};
+          // Group rounds by (playerId + squad)
+          const byEntry = {};
           tRounds.forEach((r) => {
             const sq = r.squad || (r.role === 'ind' ? 'IND' : 'A');
             const key = `${r.playerId}__${sq}`;
-            if (!byPlayer[key]) {
-              byPlayer[key] = { playerId: r.playerId, squad: sq, rounds: {} };
+            if (!byEntry[key]) {
+              byEntry[key] = {
+                key,
+                player: playerMap[r.playerId],
+                squad: sq,
+                rounds: []
+              };
             }
-            byPlayer[key].rounds[r.roundNum] = r;
+            byEntry[key].rounds.push(r);
           });
 
-          const rows = Object.values(byPlayer)
+          const rows = Object.values(byEntry)
             .map((entry) => {
-              const r1 = entry.rounds[1]?.strokes ?? null;
-              const r2 = entry.rounds[2]?.strokes ?? null;
-              const r3 = entry.rounds[3]?.strokes ?? null;
-              const r4 = entry.rounds[4]?.strokes ?? null;
-              const total = (r1 || 0) + (r2 || 0) + (r3 || 0) + (r4 || 0);
-              const totalPar =
-                (entry.rounds[1]?.par || 0) +
-                (entry.rounds[2]?.par || 0) +
-                (entry.rounds[3]?.par || 0) +
-                (entry.rounds[4]?.par || 0);
-              const holeCards = [1, 2, 3, 4]
-                .map((rn) => entry.rounds[rn])
-                .filter((rd) => rd && Array.isArray(rd.holes) && rd.holes.length === 18);
+              const sorted = [...entry.rounds].sort((a, b) => a.roundNum - b.roundNum);
+              const total = sorted.reduce((s, r) => s + r.strokes, 0);
+              const totalPar = sorted.reduce((s, r) => s + r.par, 0);
+              const holeCards = sorted.filter(
+                (r) => Array.isArray(r.holes) && r.holes.length === 18
+              );
               return {
-                key: `${t.id}_${entry.playerId}_${entry.squad}`,
-                player: playerMap[entry.playerId],
-                squad: entry.squad,
-                r1,
-                r2,
-                r3,
+                ...entry,
+                r1: sorted.find((r) => r.roundNum === 1)?.strokes ?? null,
+                r2: sorted.find((r) => r.roundNum === 2)?.strokes ?? null,
+                r3: sorted.find((r) => r.roundNum === 3)?.strokes ?? null,
                 total,
                 toPar: total - totalPar,
                 holeCards
               };
             })
             .sort((a, b) => a.total - b.total);
+
+          // Compute Count 4-of-5 Team Round & Tournament Totals for Squad A and Squad B
+          const buildSquadSummary = (squadCode) => {
+            const sqRounds = tRounds.filter(
+              (r) =>
+                (r.squad || (r.role === 'ind' ? 'IND' : 'A')) === squadCode &&
+                r.counted &&
+                r.status === 'OK'
+            );
+            if (sqRounds.length === 0) return null;
+            const roundNums = Array.from(new Set(sqRounds.map((r) => Number(r.roundNum) || 1))).sort(
+              (a, b) => a - b
+            );
+            const perRound = roundNums.map((rn) => {
+              const rList = sqRounds.filter((r) => (Number(r.roundNum) || 1) === rn);
+              const strokes = rList.reduce((s, r) => s + (Number(r.strokes) || 0), 0);
+              const par = rList.reduce((s, r) => s + (Number(r.par) || 0), 0);
+              return { roundNum: rn, strokes, par, toPar: strokes - par, count: rList.length };
+            });
+            const totalStrokes = perRound.reduce((s, r) => s + r.strokes, 0);
+            const totalPar = perRound.reduce((s, r) => s + r.par, 0);
+            return {
+              squad: squadCode,
+              perRound,
+              totalStrokes,
+              toPar: totalStrokes - totalPar
+            };
+          };
+
+          const squadASummary = buildSquadSummary('A');
+          const squadBSummary = buildSquadSummary('B');
 
           return (
             <div
@@ -5516,6 +5622,41 @@ function EventScorecardsSection({ gender, seasonComps, seasonRounds, genderRoste
                   )}
                 </div>
               </div>
+
+              {/* Team Round-by-Round & Tournament Score Summary Bar */}
+              {(squadASummary || squadBSummary) && (
+                <div className="bg-emerald-50/70 border-b border-emerald-200/80 px-5 py-2.5 flex flex-wrap items-center gap-6 text-xs">
+                  {[squadASummary, squadBSummary].filter(Boolean).map((sq) => (
+                    <div key={sq.squad} className="flex flex-wrap items-center gap-3">
+                      <span
+                        className={`font-extrabold uppercase px-2 py-0.5 rounded text-[11px] ${
+                          sq.squad === 'A'
+                            ? 'bg-emerald-900 text-white'
+                            : 'bg-amber-200 text-emerald-950'
+                        }`}
+                      >
+                        Gettysburg [{sq.squad}]
+                      </span>
+                      <div className="flex items-center gap-2 text-slate-700 font-semibold">
+                        {sq.perRound.map((rd) => (
+                          <span
+                            key={rd.roundNum}
+                            className="bg-white border border-slate-200 rounded px-2 py-0.5"
+                          >
+                            R{rd.roundNum}: <strong className="text-slate-900">{rd.strokes}</strong>{' '}
+                            <span className="text-[11px] text-slate-500">
+                              ({formatToPar(rd.toPar)})
+                            </span>
+                          </span>
+                        ))}
+                        <span className="bg-emerald-900/10 border border-emerald-300 text-emerald-950 rounded px-2.5 py-0.5 font-extrabold">
+                          Total: {sq.totalStrokes} ({formatToPar(sq.toPar)})
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="p-4 overflow-x-auto">
                 {rows.length === 0 ? (
