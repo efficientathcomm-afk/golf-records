@@ -4000,54 +4000,50 @@ function MasterDataSection({
 // ============================================================================
 // 6. PILLAR 2: TOURNAMENT & ROUND INGESTION (CLIPPD / HOLE-BY-HOLE / A & B)
 // ============================================================================
-function buildBlank18Holes(courseTemplate = [], fallbackPar = 72) {
-  if (Array.isArray(courseTemplate) && courseTemplate.length === 18) {
-    return courseTemplate.map((h, i) => ({
+function buildBlank18Holes(template, fallbackPar = 72) {
+  if (Array.isArray(template) && template.length === 18) {
+    return template.map((h, i) => ({
       hole: i + 1,
       par: Number(h.par) || 4,
       yards: Number(h.yards) || 0,
       score: ''
     }));
   }
-  const defaultPars =
-    fallbackPar === 71
-      ? [4, 4, 3, 5, 4, 4, 3, 4, 4, 4, 5, 4, 3, 4, 4, 3, 5, 4]
-      : fallbackPar === 70
-      ? [4, 4, 3, 4, 4, 4, 3, 4, 4, 4, 5, 4, 3, 4, 4, 3, 5, 4]
-      : [4, 4, 3, 5, 4, 4, 3, 4, 5, 4, 4, 3, 5, 4, 4, 3, 4, 5];
-  return defaultPars.map((p, i) => ({
+  const perHole = Math.round((Number(fallbackPar) || 72) / 18) || 4;
+  return Array.from({ length: 18 }, (_, i) => ({
     hole: i + 1,
-    par: p,
+    par: perHole,
     yards: 0,
     score: ''
   }));
 }
 
 function recalculateCount4Of5(rows) {
-  const next = rows.map((r) => ({ ...r }));
   const groups = {};
-  next.forEach((r, idx) => {
-    const effectiveStrokes =
-      Array.isArray(r.holes) && r.holes.length === 18
-        ? r.holes.reduce((s, h) => s + (Number(h.score) || 0), 0) || Number(r.strokes)
-        : Number(r.strokes);
-    if (r.status === 'OK' && (r.squad === 'A' || r.squad === 'B') && effectiveStrokes > 0) {
-      const key = `${r.roundNum}__${r.squad}`;
-      if (!groups[key]) groups[key] = [];
-      groups[key].push({ idx, strokes: effectiveStrokes });
-    } else {
-      next[idx].counted = false;
-    }
+  rows.forEach((row, idx) => {
+    const sq = row.squad || 'A';
+    if (sq !== 'A' && sq !== 'B') return;
+    if (row.status !== 'OK' || !Number(row.strokes)) return;
+    const key = `${sq}__R${Number(row.roundNum) || 1}`;
+    if (!groups[key]) groups[key] = [];
+    groups[key].push({ idx, strokes: Number(row.strokes) });
   });
 
+  const countedIndices = new Set();
   Object.values(groups).forEach((list) => {
-    list.sort((a, b) => a.strokes - b.strokes);
-    list.forEach((item, rankIdx) => {
-      next[item.idx].counted = rankIdx < 4;
-    });
+    list
+      .sort((a, b) => a.strokes - b.strokes)
+      .slice(0, 4)
+      .forEach((item) => countedIndices.add(item.idx));
   });
 
-  return next;
+  return rows.map((row, idx) => {
+    const sq = row.squad || 'A';
+    if (sq === 'IND' || row.status !== 'OK') {
+      return { ...row, counted: false };
+    }
+    return { ...row, counted: countedIndices.has(idx) };
+  });
 }
 
 function TournamentIngestionSection({
@@ -4061,66 +4057,59 @@ function TournamentIngestionSection({
   onGoToSchedule
 }) {
   const [selectedTournamentId, setSelectedTournamentId] = useState(seasonComps[0]?.id || '');
-  const [ingestMode, setIngestMode] = useState('clippd'); // 'clippd' | 'manual'
   const [targetRoundNum, setTargetRoundNum] = useState(1);
-
-  // Tournament finish & B-team finish metadata
-  const [teamPlace, setTeamPlace] = useState('');
-  const [bTeamPlace, setBTeamPlace] = useState('');
-  const [totalTeams, setTotalTeams] = useState('');
-
-  // Clippd URL + Smart Paste state
+  const [ingestMode, setIngestMode] = useState('clippd'); // 'clippd' | 'manual'
   const [clippdUrl, setClippdUrl] = useState('');
   const [clippdFetching, setClippdFetching] = useState(false);
   const [rawPaste, setRawPaste] = useState('');
   const [parseFeedback, setParseFeedback] = useState('');
 
-  // Course 18-hole par/yardage template (learned from Clippd or course profile)
-  const [holeTemplate, setHoleTemplate] = useState(() => buildBlank18Holes([], 72));
-  const [saveHolesToCourse, setSaveHolesToCourse] = useState(true);
-  const [showHoleTemplateEditor, setShowHoleTemplateEditor] = useState(false);
+  const [teamPlace, setTeamPlace] = useState('');
+  const [bTeamPlace, setBTeamPlace] = useState('');
+  const [totalTeams, setTotalTeams] = useState('');
 
-  // Staged player round rows
   const [stagedRows, setStagedRows] = useState([]);
   const [expandedRowKey, setExpandedRowKey] = useState('');
+  const [showHoleTemplateEditor, setShowHoleTemplateEditor] = useState(false);
+  const [saveHolesToCourse, setSaveHolesToCourse] = useState(true);
 
-  const activeTournament = useMemo(
-    () => seasonComps.find((t) => t.id === selectedTournamentId) || seasonComps[0] || null,
-    [seasonComps, selectedTournamentId]
+  const activeTournament = useMemo(() => {
+    return (
+      seasonComps.find((t) => t.id === selectedTournamentId) ||
+      seasonComps[0] ||
+      null
+    );
+  }, [seasonComps, selectedTournamentId]);
+
+  const activeCourse = useMemo(() => {
+    return courses.find((c) => c.id === activeTournament?.courseId) || courses[0] || null;
+  }, [courses, activeTournament]);
+
+  const [holeTemplate, setHoleTemplate] = useState(() =>
+    buildBlank18Holes(
+      gender === 'M' ? activeCourse?.menHoles : activeCourse?.womenHoles,
+      gender === 'M' ? activeCourse?.menPar || 72 : activeCourse?.womenPar || 72
+    )
   );
 
-  const activeCourse = useMemo(
-    () => courses.find((c) => c.id === activeTournament?.courseId) || null,
-    [courses, activeTournament]
-  );
-
-  // Sync defaults whenever selected tournament changes
   useEffect(() => {
     if (!activeTournament) return;
-    if (selectedTournamentId !== activeTournament.id) {
-      setSelectedTournamentId(activeTournament.id);
-    }
     setTeamPlace(activeTournament.teamPlace || '');
     setBTeamPlace(activeTournament.bTeamPlace || '');
     setTotalTeams(activeTournament.totalTeams ? String(activeTournament.totalTeams) : '');
-
-    const savedHoles =
-      gender === 'M' ? activeCourse?.menHoles : activeCourse?.womenHoles;
-    const defaultPar = activeCourse
-      ? gender === 'M'
-        ? activeCourse.menPar
-        : activeCourse.womenPar
-      : 72;
+    const crs = courses.find((c) => c.id === activeTournament.courseId);
+    const savedHoles = gender === 'M' ? crs?.menHoles : crs?.womenHoles;
+    const defaultPar = gender === 'M' ? crs?.menPar || 72 : crs?.womenPar || 72;
     setHoleTemplate(buildBlank18Holes(savedHoles, defaultPar));
-  }, [activeTournament, activeCourse, gender, selectedTournamentId]);
+  }, [activeTournament, courses, gender]);
 
   const defaultRoundPar = useMemo(() => {
     const sum = holeTemplate.reduce((s, h) => s + (Number(h.par) || 0), 0);
     if (sum >= 65 && sum <= 76) return sum;
-    return activeCourse ? (gender === 'M' ? activeCourse.menPar : activeCourse.womenPar) : 72;
+    return gender === 'M' ? activeCourse?.menPar || 72 : activeCourse?.womenPar || 72;
   }, [holeTemplate, activeCourse, gender]);
 
-  // --- DIRECT CLIPPD URL FETCHER (Pulls Team & Player Leaderboards from Link) ---
+  // --- DIRECT CLIPPD URL FETCHER (Calls Vercel /api/clippd serverless endpoint) ---
   async function handleFetchFromClippdUrl() {
     const match = String(clippdUrl || '').match(/tournaments\/(\d+)/i);
     if (!match) {
@@ -4131,148 +4120,171 @@ function TournamentIngestionSection({
     }
 
     const tournamentNum = match[1];
-    const teamPageUrl = `https://scoreboard.clippd.com/tournaments/${tournamentNum}/scoring/team`;
-    const playerPageUrl = `https://scoreboard.clippd.com/tournaments/${tournamentNum}/scoring/player`;
-
     setClippdFetching(true);
-    setParseFeedback(`Fetching Clippd Tournament #${tournamentNum}...`);
-
-    const fetchViaCorsFallback = async (targetUrl) => {
-      const endpoints = [
-        targetUrl,
-        `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
-        `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`
-      ];
-      for (const ep of endpoints) {
-        try {
-          const res = await withTimeout(fetch(ep), 8000);
-          if (res.ok) {
-            const text = await res.text();
-            if (text && text.length > 500) return text;
-          }
-        } catch {
-          // Try next endpoint
-        }
-      }
-      return '';
-    };
+    setParseFeedback(`Querying /api/clippd for Tournament #${tournamentNum}...`);
 
     try {
-      const [teamHtml, playerHtml] = await Promise.all([
-        fetchViaCorsFallback(teamPageUrl),
-        fetchViaCorsFallback(playerPageUrl)
-      ]);
+      const res = await withTimeout(
+        fetch(`/api/clippd?tournamentId=${encodeURIComponent(tournamentNum)}`),
+        12000
+      );
 
-      if (!teamHtml && !playerHtml) {
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
         setParseFeedback(
-          `Clippd #${tournamentNum} blocked direct cross-origin browser fetch. Open the Clippd link, copy the table, and paste it into the Smart Paste box below.`
+          `Endpoint /api/clippd returned HTTP ${res.status}${
+            errText ? `: ${errText.slice(0, 140)}` : ''
+          }. Make sure api/clippd.js is deployed on Vercel, or use Smart Paste below.`
         );
         return;
       }
 
-      const parser = new DOMParser();
-      const extracted = [];
+      const payload = await res.json();
 
-      // 1. Extract Team Finish & Total Teams from Team Leaderboard HTML
-      if (teamHtml) {
-        const teamDoc = parser.parseFromString(teamHtml, 'text/html');
-        const teamRows = Array.from(teamDoc.querySelectorAll('tr'));
-        let detectedTotalTeams = 0;
+      if (payload.error) {
+        setParseFeedback(`Clippd API notice: ${payload.error}`);
+        return;
+      }
 
-        teamRows.forEach((tr) => {
-          const cells = Array.from(tr.querySelectorAll('td, th')).map((c) =>
-            c.textContent.replace(/\s+/g, ' ').trim()
-          );
-          if (cells.length < 4) return;
-          const posToken = cells[0];
-          if (/^T?\d+$/.test(posToken)) {
-            detectedTotalTeams++;
-          }
-          const rowJoined = cells.join(' ');
-          if (/gettysburg\s*[\[(]b[\])]/i.test(rowJoined)) {
-            if (/^T?\d+$/.test(posToken)) setBTeamPlace(posToken);
-          } else if (/gettysburg/i.test(rowJoined)) {
-            if (/^T?\d+$/.test(posToken)) setTeamPlace(posToken);
-          }
+      if (payload.teamPlace) setTeamPlace(String(payload.teamPlace));
+      if (payload.bTeamPlace) setBTeamPlace(String(payload.bTeamPlace));
+      if (payload.totalTeams) setTotalTeams(String(payload.totalTeams));
+
+      if (Array.isArray(payload.holeTemplate) && payload.holeTemplate.length === 18) {
+        setHoleTemplate(
+          payload.holeTemplate.map((h, i) => ({
+            hole: i + 1,
+            par: Number(h.par) || 4,
+            yards: Number(h.yards) || 0,
+            score: ''
+          }))
+        );
+      }
+
+      // Case 1: Structured player-round entries returned by /api/clippd
+      if (Array.isArray(payload.entries) && payload.entries.length > 0) {
+        const mapped = payload.entries.map((item, idx) => {
+          const identity = resolveAthleteIdentity(item.playerName, genderRoster);
+          return {
+            tempKey: `clippd_api_${tournamentNum}_${idx}`,
+            playerName: identity.athlete?.name || item.playerName,
+            playerId: identity.athlete?.id || '',
+            matchType: identity.matchType,
+            roundNum: Number(item.roundNum) || 1,
+            strokes: Number(item.strokes) || defaultRoundPar,
+            par: Number(item.par) || defaultRoundPar,
+            squad: item.squad || 'A',
+            counted: (item.squad || 'A') !== 'IND',
+            finishPos: item.finishPos || '',
+            status: item.status || 'OK',
+            holes: Array.isArray(item.holes) && item.holes.length === 18 ? item.holes : []
+          };
         });
+        const withCounted = recalculateCount4Of5(mapped);
+        setStagedRows(withCounted);
+        const holeCount = withCounted.filter((r) => r.holes?.length === 18).length;
+        setParseFeedback(
+          `Pulled ${withCounted.length} Gettysburg player-round entries from Clippd #${tournamentNum} (${holeCount} with 18-hole cards).`
+        );
+        return;
+      }
 
-        if (detectedTotalTeams > 0) {
-          setTotalTeams(String(detectedTotalTeams));
+      // Case 2: Raw HTML or text returned from /api/clippd for client-side DOM/Smart parsing
+      if (payload.playerHtml || payload.teamHtml) {
+        const parser = new DOMParser();
+        const extracted = [];
+
+        if (payload.teamHtml) {
+          const teamDoc = parser.parseFromString(payload.teamHtml, 'text/html');
+          let detectedTotalTeams = 0;
+          Array.from(teamDoc.querySelectorAll('tr')).forEach((tr) => {
+            const cells = Array.from(tr.querySelectorAll('td, th')).map((c) =>
+              c.textContent.replace(/\s+/g, ' ').trim()
+            );
+            if (cells.length < 4) return;
+            const posToken = cells[0];
+            if (/^T?\d+$/.test(posToken)) detectedTotalTeams++;
+            const joined = cells.join(' ');
+            if (/gettysburg\s*[\[(]b[\])]/i.test(joined) && /^T?\d+$/.test(posToken)) {
+              setBTeamPlace(posToken);
+            } else if (/gettysburg/i.test(joined) && /^T?\d+$/.test(posToken)) {
+              setTeamPlace(posToken);
+            }
+          });
+          if (detectedTotalTeams > 0) setTotalTeams(String(detectedTotalTeams));
+        }
+
+        if (payload.playerHtml) {
+          const playerDoc = parser.parseFromString(payload.playerHtml, 'text/html');
+          Array.from(playerDoc.querySelectorAll('tr')).forEach((tr) => {
+            const cells = Array.from(tr.querySelectorAll('td')).map((c) =>
+              c.textContent.replace(/\s+/g, ' ').trim()
+            );
+            if (cells.length < 5) return;
+            const rowText = cells.join(' ');
+            if (!/gettysburg/i.test(rowText)) return;
+
+            let rowSquad = 'A';
+            if (/gettysburg\s*[\[(]b[\])]/i.test(rowText)) rowSquad = 'B';
+            else if (/gettysburg\s*[\[(]ind[\])]/i.test(rowText)) rowSquad = 'IND';
+
+            const posToken = /^T?\d+$/.test(cells[0]) ? cells[0] : '';
+            const nameCell = cells.find(
+              (c) =>
+                /[a-zA-Z]{2,}\s+[a-zA-Z]{2,}/.test(c) &&
+                !/gettysburg/i.test(c) &&
+                !/^[+-]?\d+$/.test(c)
+            );
+            if (!nameCell) return;
+
+            const cleanPlayerName = nameCell
+              .replace(/gettysburg\s*[\[(]?[abind]*[\])]?/gi, '')
+              .trim();
+            const identity = resolveAthleteIdentity(cleanPlayerName, genderRoster);
+
+            const parRelTokens = cells.filter((c) => /^[+-]\d+$/.test(c) || c === 'E');
+            const perRoundRel =
+              parRelTokens.length >= 2 ? parRelTokens.slice(1) : parRelTokens;
+
+            perRoundRel.forEach((tok, rIdx) => {
+              const diff = tok === 'E' ? 0 : Number(tok);
+              if (!Number.isNaN(diff) && diff >= -15 && diff <= 55) {
+                extracted.push({
+                  tempKey: `clippd_html_${tournamentNum}_${extracted.length}_${rIdx}`,
+                  playerName: identity.athlete?.name || cleanPlayerName,
+                  playerId: identity.athlete?.id || '',
+                  matchType: identity.matchType,
+                  roundNum: rIdx + 1,
+                  strokes: defaultRoundPar + diff,
+                  par: defaultRoundPar,
+                  squad: rowSquad,
+                  counted: rowSquad !== 'IND',
+                  finishPos: posToken,
+                  status: 'OK',
+                  holes: []
+                });
+              }
+            });
+          });
+        }
+
+        if (extracted.length > 0) {
+          const withCounted = recalculateCount4Of5(extracted);
+          setStagedRows(withCounted);
+          setParseFeedback(
+            `Parsed ${withCounted.length} Gettysburg player-round entries from Clippd #${tournamentNum}!`
+          );
+          return;
         }
       }
 
-      // 2. Extract Gettysburg Player Scores from Player Leaderboard HTML
-      if (playerHtml) {
-        const playerDoc = parser.parseFromString(playerHtml, 'text/html');
-        const playerRows = Array.from(playerDoc.querySelectorAll('tr'));
-
-        playerRows.forEach((tr) => {
-          const cells = Array.from(tr.querySelectorAll('td')).map((c) =>
-            c.textContent.replace(/\s+/g, ' ').trim()
-          );
-          if (cells.length < 5) return;
-          const rowText = cells.join(' ');
-          if (!/gettysburg/i.test(rowText)) return;
-
-          let rowSquad = 'A';
-          if (/gettysburg\s*[\[(]b[\])]/i.test(rowText)) rowSquad = 'B';
-          else if (/gettysburg\s*[\[(]ind[\])]/i.test(rowText)) rowSquad = 'IND';
-
-          const posToken = /^T?\d+$/.test(cells[0]) ? cells[0] : '';
-          const nameCell = cells.find(
-            (c) =>
-              /[a-zA-Z]{2,}\s+[a-zA-Z]{2,}/.test(c) &&
-              !/gettysburg/i.test(c) &&
-              !/^[+-]?\d+$/.test(c)
-          );
-          if (!nameCell) return;
-
-          const cleanPlayerName = nameCell
-            .replace(/gettysburg\s*[\[(]?[abind]*[\])]?/gi, '')
-            .trim();
-          const identity = resolveAthleteIdentity(cleanPlayerName, genderRoster);
-
-          // Clippd Player Leaderboard par-relative columns: [Total +/-, RD1 +/-, RD2 +/-, ...]
-          const parRelTokens = cells.filter((c) => /^[+-]\d+$/.test(c) || c === 'E');
-          const perRoundRel =
-            parRelTokens.length >= 2 ? parRelTokens.slice(1) : parRelTokens;
-
-          perRoundRel.forEach((tok, rIdx) => {
-            const diff = tok === 'E' ? 0 : Number(tok);
-            if (!Number.isNaN(diff) && diff >= -15 && diff <= 55) {
-              extracted.push({
-                tempKey: `clippd_${tournamentNum}_${extracted.length}_${rIdx}`,
-                playerName: identity.athlete?.name || cleanPlayerName,
-                playerId: identity.athlete?.id || '',
-                matchType: identity.matchType,
-                roundNum: rIdx + 1,
-                strokes: defaultRoundPar + diff,
-                par: defaultRoundPar,
-                squad: rowSquad,
-                counted: rowSquad !== 'IND',
-                finishPos: posToken,
-                status: 'OK',
-                holes: []
-              });
-            }
-          });
-        });
-      }
-
-      if (extracted.length > 0) {
-        const withCounted = recalculateCount4Of5(extracted);
-        setStagedRows(withCounted);
-        setParseFeedback(
-          `Fetched ${withCounted.length} Gettysburg player-round scores directly from Clippd #${tournamentNum}! (Note: To also attach hole-by-hole 1–18 scores, expand the team card on Clippd and paste into Smart Paste.)`
-        );
-      } else {
-        setParseFeedback(
-          `Connected to Clippd #${tournamentNum}, but player rows are client-rendered. Click "Open Clippd #${tournamentNum}", copy the Gettysburg rows, and paste into Smart Paste below.`
-        );
-      }
+      setParseFeedback(
+        payload.debugNote ||
+          `Server reached Clippd #${tournamentNum}, but Clippd hydrated player rows client-side. Inspect payload.nextData or use Smart Paste below.`
+      );
     } catch (err) {
       setParseFeedback(
-        `Clippd fetch error: ${err?.message || 'Unable to reach Clippd'}. Use Smart Paste below.`
+        `Unable to reach /api/clippd (${err?.message || 'network error'}). Deploy api/clippd.js to Vercel or use Smart Paste below.`
       );
     } finally {
       setClippdFetching(false);
