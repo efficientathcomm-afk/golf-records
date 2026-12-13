@@ -4280,7 +4280,7 @@ function TournamentIngestionSection({
 
       setParseFeedback(
         payload.debugNote ||
-          `Server reached Clippd #${tournamentNum}, but Clippd hydrated player rows client-side. Inspect payload.nextData or use Smart Paste below.`
+          `Server reached Clippd #${tournamentNum}, but no Gettysburg rows matched yet. Use Smart Paste below.`
       );
     } catch (err) {
       setParseFeedback(
