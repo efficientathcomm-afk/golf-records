@@ -5072,6 +5072,47 @@ function TournamentIngestionSection({
             )}
           </div>
 
+          {/* Bulk Round-Level Staging Filter / Delete Strip */}
+          {(() => {
+            const stagedRoundNums = Array.from(
+              new Set(stagedRows.map((r) => Number(r.roundNum) || 1))
+            ).sort((a, b) => a - b);
+            if (stagedRoundNums.length <= 1) return null;
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50/80 border border-amber-200 rounded-lg px-3.5 py-2 text-xs">
+                <span className="font-semibold text-amber-950">
+                  Staged Rounds Detected:{' '}
+                  {stagedRoundNums.map((rn) => `Rd ${rn}`).join(', ')}
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {stagedRoundNums.map((rn) => {
+                    const countForRn = stagedRows.filter(
+                      (r) => (Number(r.roundNum) || 1) === rn
+                    ).length;
+                    return (
+                      <button
+                        key={rn}
+                        type="button"
+                        onClick={() => {
+                          const remaining = stagedRows.filter(
+                            (r) => (Number(r.roundNum) || 1) !== rn
+                          );
+                          setStagedRows(recalculateCount4Of5(remaining));
+                        }}
+                        className="inline-flex items-center gap-1 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 font-bold px-2.5 py-1 rounded cursor-pointer transition"
+                      >
+                        {renderLucideIcon(Trash2, 'w-3 h-3')}
+                        <span>
+                          Remove Rd {rn} ({countForRn})
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
