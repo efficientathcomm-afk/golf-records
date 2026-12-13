@@ -350,35 +350,35 @@ export default async function handler(req, res) {
           apiHints.add(u);
         }
       });
-      const routeMatches = `${playerHtml}\n${rscPlayerText}`.match(
-        /\/(?:api|tournaments|scorecard|rounds)[a-zA-Z0-9./_-]{3,80}/g
-      );
-      (routeMatches || []).forEach((r) => apiHints.add(r));
-
-      // Also fetch Next.js static JS chunks from playerHtml in parallel to uncover the client XHR scorecard endpoint
+      // Also fetch Next.js static JS chunks from playerHtml in parallel to uncover the client XHR scorecard endpoint or Server Action hash
       const scriptSrcs = Array.from(
         new Set(playerHtml.match(/\/_next\/static\/chunks\/[^"'\\]+\.js/g) || [])
       );
+      const serverActionIds = new Set();
       await Promise.all(
-        scriptSrcs.slice(0, 12).map(async (src) => {
+        scriptSrcs.slice(0, 15).map(async (src) => {
           try {
             const jsResp = await fetch(`https://scoreboard.clippd.com${src}`, { headers });
             if (jsResp.ok) {
               const jsCode = await jsResp.text();
               const foundEndpoints = jsCode.match(
-                /(?:https?:\/\/[a-zA-Z0-9.-]*(?:clippd|amazonaws)[a-zA-Z0-9./_-]+|["'`]\/(?:api|v1|v2|graphql|tournaments|scorecard)[a-zA-Z0-9./_-]{2,80}["'`]|scorecard[a-zA-Z0-9_/-]{0,40})/gi
+                /(?:https?:\/\/[a-zA-Z0-9.-]*(?:clippd|amazonaws)[a-zA-Z0-9./_-]+|["'`]\/(?:api|v1|v2|graphql|tournaments|scorecard)[a-zA-Z0-9./_-]{2,80}["'`]|getPlayerScorecard|getTeamScorecard|fetchScorecard|scorecard[a-zA-Z0-9_/-]{0,40})/gi
               );
               (foundEndpoints || []).forEach((ep) => apiHints.add(ep.replace(/["'`]/g, '')));
+              const actionMatches = jsCode.match(/["']([a-f0-9]{40,42})["']/g);
+              (actionMatches || []).forEach((am) => serverActionIds.add(am.replace(/["']/g, '')));
             }
           } catch {
             // skip script fetch error
           }
         })
       );
-      scorecardEndpointHint = `TeamSample: ${teamNodeSample || 'none'} | Hints: ${
+      scorecardEndpointHint = `TeamSample: ${teamNodeSample || 'none'} | Actions: ${
+        Array.from(serverActionIds).slice(0, 6).join(',') || 'none'
+      } | Hints: ${
         Array.from(apiHints)
           .filter((h) => !h.includes('cloudinary'))
-          .slice(0, 12)
+          .slice(0, 10)
           .join(' | ') || 'none'
       }`;
     }
