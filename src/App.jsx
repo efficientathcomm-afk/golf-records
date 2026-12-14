@@ -8714,6 +8714,25 @@ function RecordBookSection({
       .slice(0, 25);
   }, [formatFilter, parFilter, classScope, dedupedAllRounds, tournamentEntries, playerMap, compMap]);
 
+  const rankedLowFormatRecords = useMemo(() => {
+    const isTie = (a, b) =>
+      parFilter === 'ALL'
+        ? a.strokes === b.strokes && a.toPar === b.toPar
+        : a.strokes === b.strokes;
+
+    let currentRank = 1;
+    return lowFormatRecords.map((rec, idx) => {
+      if (idx > 0 && !isTie(rec, lowFormatRecords[idx - 1])) {
+        currentRank = idx + 1;
+      }
+      const prevSame = idx > 0 && isTie(rec, lowFormatRecords[idx - 1]);
+      const nextSame =
+        idx < lowFormatRecords.length - 1 && isTie(rec, lowFormatRecords[idx + 1]);
+      const rankDisplay = prevSame || nextSame ? `T-#${currentRank}` : `#${currentRank}`;
+      return { ...rec, rankDisplay };
+    });
+  }, [lowFormatRecords, parFilter]);
+
   // 2. All-Time Tournament-by-Tournament Results Ledger
   const allTimeTournamentLedger = useMemo(() => {
     return genderComps.map((t) => {
@@ -9107,17 +9126,17 @@ function RecordBookSection({
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {lowFormatRecords.length === 0 ? (
+                {rankedLowFormatRecords.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-6 text-center text-slate-500">
                       No {formatFilter}-hole rounds match the active Par / Class filter yet.
                     </td>
                   </tr>
                 ) : (
-                  lowFormatRecords.map((rec, idx) => (
+                  rankedLowFormatRecords.map((rec) => (
                     <tr key={rec.id} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-3 text-center font-extrabold text-slate-500">
-                        #{idx + 1}
+                      <td className="py-2.5 px-3 text-center font-extrabold text-slate-500 whitespace-nowrap">
+                        {rec.rankDisplay}
                       </td>
                       <td className="py-2.5 px-3">
                         <button
