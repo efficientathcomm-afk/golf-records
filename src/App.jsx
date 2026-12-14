@@ -322,6 +322,42 @@ function normalizePersonKey(str) {
     .trim();
 }
 
+function normalizeCourseKey(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/\bg\s*&\s*c\s*c\b/g, ' golf and country club ')
+    .replace(/\bc\.?\s*c\.?\b/g, ' country club ')
+    .replace(/\bg\.?\s*c\.?\b/g, ' golf club ')
+    .replace(/\bg\.?\s*l\.?\b/g, ' golf links ')
+    .replace(/\bmuni\b/g, ' municipal ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\bthe\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function findMatchingCourse(coursesList, rawCourseName) {
+  const normTarget = normalizeCourseKey(rawCourseName);
+  if (!normTarget || !Array.isArray(coursesList)) return null;
+
+  const exact = coursesList.find((c) => normalizeCourseKey(c.name) === normTarget);
+  if (exact) return exact;
+
+  const contains = coursesList.find((c) => {
+    const normC = normalizeCourseKey(c.name);
+    return normC && (normC.includes(normTarget) || normTarget.includes(normC));
+  });
+  if (contains) return contains;
+
+  return (
+    coursesList.find((c) => {
+      const normC = normalizeCourseKey(c.name);
+      return normC && levenshtein(normC, normTarget) <= 2;
+    }) || null
+  );
+}
+
 function levenshtein(a, b) {
   const m = a.length;
   const n = b.length;
@@ -1162,13 +1198,7 @@ export default function App() {
     for (let i = 0; i < stagedRows.length; i++) {
       const row = stagedRows[i];
       const series = await ensureSeriesForTournament(row.name, row.linkToSeriesId || null);
-      const matchedCourse = row.venue
-        ? courses.find(
-            (c) =>
-              c.name.toLowerCase().includes(row.venue.toLowerCase()) ||
-              row.venue.toLowerCase().includes(c.name.toLowerCase())
-          )
-        : null;
+      const matchedCourse = row.venue ? findMatchingCourse(courses, row.venue) : null;
 
       const id = slugifyId(
         `trn_${gender.toLowerCase()}`,
@@ -1278,13 +1308,10 @@ export default function App() {
   const handleSaveCourse = async (courseObj) => {
     if (!courseObj.name.trim()) return null;
     const cleanName = courseObj.name.trim();
-    const normNewName = normalizePersonKey(cleanName);
 
-    // Prevent duplicate courses by matching either explicit ID or identical normalized name
+    // Prevent duplicate courses by matching either explicit ID or canonical course name (e.g. "Hanover CC" == "Hanover Country Club")
     const existingById = courseObj.id ? courses.find((c) => c.id === courseObj.id) : null;
-    const existingByName = !existingById
-      ? courses.find((c) => normalizePersonKey(c.name) === normNewName)
-      : null;
+    const existingByName = !existingById ? findMatchingCourse(courses, cleanName) : null;
     const existingCourse = existingById || existingByName || null;
     const existsInState = Boolean(existingCourse);
     const courseId = existingCourse?.id || courseObj.id || `crs-${Date.now()}`;
@@ -4695,19 +4722,8 @@ function TournamentIngestionSection({
 
     if (venueRaw) {
       const venuePart = venueRaw.split('/')[0].trim();
-      const normVenue = normalizePersonKey(venuePart);
-      if (normVenue) {
-        const byVenue = courses.find((c) => {
-          const normC = normalizePersonKey(c.name);
-          return (
-            normC === normVenue ||
-            normC.includes(normVenue) ||
-            normVenue.includes(normC) ||
-            levenshtein(normC, normVenue) <= 2
-          );
-        });
-        if (byVenue) return byVenue;
-      }
+      const byVenue = findMatchingCourse(courses, venuePart);
+      if (byVenue) return byVenue;
     }
 
     return byId || courses[0] || null;
@@ -4794,16 +4810,7 @@ function TournamentIngestionSection({
 
       const pulledCourseName = String(payload.courseName || '').trim();
       if (pulledCourseName) {
-        const normPulled = normalizePersonKey(pulledCourseName);
-        const existingMatchedCourse = courses.find((c) => {
-          const normExisting = normalizePersonKey(c.name);
-          return (
-            normExisting === normPulled ||
-            normExisting.includes(normPulled) ||
-            normPulled.includes(normExisting) ||
-            levenshtein(normExisting, normPulled) <= 2
-          );
-        });
+        const existingMatchedCourse = findMatchingCourse(courses, pulledCourseName);
 
         if (!existingMatchedCourse) {
           const sumPar = activeTemplateForCourse.reduce((s, h) => s + (Number(h.par) || 4), 0);
