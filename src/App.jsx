@@ -2026,7 +2026,11 @@ export default function App() {
             gender={gender}
             selectedSeason={selectedSeason}
             termFilter={termFilter}
+            setTermFilter={setTermFilter}
             genderRoster={genderRoster}
+            seasonRoster={seasonRoster}
+            seasonComps={seasonComps}
+            genderCompetitions={genderCompetitions}
             seasonRounds={seasonRounds}
             allGenderRounds={allGenderRounds}
             onNotify={setStatusBanner}
@@ -7803,212 +7807,544 @@ function EventScorecardsSection({
 function SeasonCareerCompilerSection({
   gender,
   selectedSeason,
+  termFilter,
+  setTermFilter,
   genderRoster,
+  seasonRoster,
+  seasonComps,
+  genderCompetitions,
   seasonRounds,
+  allGenderRounds,
   onNotify
 }) {
-  const [copied, setCopied] = useState(false);
+  const [scopeMode, setScopeMode] = useState('season'); // 'season' | 'career'
+  const [minRoundsFilter, setMinRoundsFilter] = useState(0);
+  const [sortField, setSortField] = useState('avg'); // 'avg' | 'rounds' | 'low' | 'parOrBetter' | 'wins' | 'name'
+  const [expandedGolferId, setExpandedGolferId] = useState('');
+  const [copiedMode, setCopiedMode] = useState('');
 
-  const playerStats = useMemo(() => {
-    return genderRoster.map((p) => {
-      const pRounds = seasonRounds.filter((r) => r.playerId === p.id);
-      if (pRounds.length === 0) {
-        return { player: p, rounds: 0, strokes: 0, avg: null, low: null, parOrBetter: 0 };
-      }
-      const strokes = pRounds.reduce((sum, r) => sum + r.strokes, 0);
-      const low = Math.min(...pRounds.map((r) => r.strokes));
-      const parOrBetter = pRounds.filter((r) => r.strokes <= r.par).length;
-      return {
-        player: p,
-        rounds: pRounds.length,
-        strokes,
-        avg: strokes / pRounds.length,
-        low,
-        parOrBetter
-      };
+  const activeComps = useMemo(() => {
+    const base = scopeMode === 'season' ? seasonComps : genderCompetitions;
+    return base
+      .filter((t) => (termFilter === 'ALL' ? true : (t.term || 'FALL') === termFilter))
+      .sort(compareEventsChronological);
+  }, [scopeMode, seasonComps, genderCompetitions, termFilter]);
+
+  const activeRounds = useMemo(() => {
+    if (scopeMode === 'season') return seasonRounds;
+    return allGenderRounds.filter((r) =>
+      termFilter === 'ALL' ? true : (r.term || 'FALL') === termFilter
+    );
+  }, [scopeMode, seasonRounds, allGenderRounds, termFilter]);
+
+  const compMap = useMemo(
+    () => Object.fromEntries(genderCompetitions.map((t) => [t.id, t])),
+    [genderCompetitions]
+  );
+
+  // Team round-by-round and tournament rollup
+  const teamCompiler = useMemo(() => {
+    const squadTotals = {
+      A: { squad: 'A', rounds: 0, strokes: 0, par: 0, low18: null, wins: 0, top3: 0 },
+      B: { squad: 'B', rounds: 0, strokes: 0, par: 0, low18: null, wins: 0, top3: 0 },
+      C: { squad: 'C', rounds: 0, strokes: 0, par: 0, low18: null, wins: 0, top3: 0 }
+    };
+
+    const parseFinishRank = (raw) => {
+      const m = String(raw || '').match(/(\d+)/);
+      return m ? Number(m[1]) : null;
+    };
+
+    activeComps.forEach((t) => {
+      const aRank = parseFinishRank(t.teamPlace);
+      if (aRank === 1) squadTotals.A.wins += 1;
+      if (aRank !== null && aRank <= 3) squadTotals.A.top3 += 1;
+
+      const bRank = parseFinishRank(t.bTeamPlace);
+      if (bRank === 1) squadTotals.B.wins += 1;
+      if (bRank !== null && bRank <= 3) squadTotals.B.top3 += 1;
+
+      const cRank = parseFinishRank(t.cTeamPlace);
+      if (cRank === 1) squadTotals.C.wins += 1;
+      if (cRank !== null && cRank <= 3) squadTotals.C.top3 += 1;
     });
-  }, [genderRoster, seasonRounds]);
+
+    const roundGroups = {};
+    activeRounds.forEach((r) => {
+      const sq = r.squad || (r.role === 'ind' ? 'IND' : 'A');
+      if (sq !== 'A' && sq !== 'B' && sq !== 'C') return;
+      const gKey = `${sq}__${r.tournamentId}__R${Number(r.roundNum) || 1}`;
+      if (!roundGroups[gKey]) roundGroups[gKey] = { squad: sq, players: {} };
+      const prev = roundGroups[gKey].players[r.playerId];
+      const rHoles = Array.isArray(r.holes) && r.holes.length === 18;
+      const pHoles = Array.isArray(prev?.holes) && prev.holes.length === 18;
+      if (!prev || (rHoles && !pHoles)) {
+        roundGroups[gKey].players[r.playerId] = r;
+      }
+    });
+
+    Object.values(roundGroups).forEach((grp) => {
+      const list = Object.values(grp.players);
+      const counted = list.filter((r) => r.counted);
+      const active =
+        counted.length > 0
+          ? counted
+          : [...list].sort((a, b) => a.strokes - b.strokes).slice(0, 4);
+      if (active.length === 0) return;
+      const strokes = active.reduce((s, r) => s + Number(r.strokes), 0);
+      const par = active.reduce((s, r) => s + Number(r.par), 0);
+      const bucket = squadTotals[grp.squad];
+      bucket.rounds += 1;
+      bucket.strokes += strokes;
+      bucket.par += par;
+      if (bucket.low18 === null || strokes < bucket.low18) {
+        bucket.low18 = strokes;
+      }
+    });
+
+    return [squadTotals.A, squadTotals.B, squadTotals.C].filter(
+      (s) => s.rounds > 0 || s.wins > 0 || s.top3 > 0
+    );
+  }, [activeComps, activeRounds]);
+
+  // Individual golfer statistics rollup
+  const playerStats = useMemo(() => {
+    const targetPool =
+      scopeMode === 'season'
+        ? seasonRoster
+        : genderRoster.filter(
+            (p) =>
+              (p.seasons && p.seasons.length > 0) ||
+              activeRounds.some((r) => r.playerId === p.id)
+          );
+
+    const parseFinishRank = (raw) => {
+      const m = String(raw || '').match(/(\d+)/);
+      return m ? Number(m[1]) : null;
+    };
+
+    return targetPool
+      .map((p) => {
+        // Deduplicate same tournament+round+squad if both total & 18-hole card exist
+        const rawPlayerRounds = activeRounds.filter((r) => r.playerId === p.id);
+        const dedupedMap = {};
+        rawPlayerRounds.forEach((r) => {
+          const sq = r.squad || (r.role === 'ind' ? 'IND' : 'A');
+          const dKey = `${r.tournamentId}__R${Number(r.roundNum) || 1}__${sq}`;
+          const prev = dedupedMap[dKey];
+          const rHoles = Array.isArray(r.holes) && r.holes.length === 18;
+          const pHoles = Array.isArray(prev?.holes) && prev.holes.length === 18;
+          if (!prev || (rHoles && !pHoles)) {
+            dedupedMap[dKey] = r;
+          }
+        });
+
+        const pRounds = Object.values(dedupedMap).sort(
+          (a, b) =>
+            String(a.roundDate || '').localeCompare(String(b.roundDate || '')) ||
+            (Number(a.roundNum) || 1) - (Number(b.roundNum) || 1)
+        );
+
+        // Group by tournament for events played, low 36, wins, top-5, top-10, and expandable log
+        const byEvent = {};
+        pRounds.forEach((r) => {
+          if (!byEvent[r.tournamentId]) {
+            byEvent[r.tournamentId] = {
+              tournamentId: r.tournamentId,
+              tournament: compMap[r.tournamentId] || null,
+              squad: r.squad || (r.role === 'ind' ? 'IND' : 'A'),
+              finishPos: '',
+              rounds: []
+            };
+          }
+          if (r.finishPos && !byEvent[r.tournamentId].finishPos) {
+            byEvent[r.tournamentId].finishPos = r.finishPos;
+          }
+          byEvent[r.tournamentId].rounds.push(r);
+        });
+
+        const eventLogs = Object.values(byEvent)
+          .map((ev) => {
+            const rdsSorted = [...ev.rounds].sort(
+              (a, b) => (Number(a.roundNum) || 1) - (Number(b.roundNum) || 1)
+            );
+            const evStrokes = rdsSorted.reduce((s, r) => s + r.strokes, 0);
+            const evPar = rdsSorted.reduce((s, r) => s + r.par, 0);
+            return {
+              ...ev,
+              rounds: rdsSorted,
+              totalStrokes: evStrokes,
+              toPar: evStrokes - evPar
+            };
+          })
+          .sort((a, b) => compareEventsChronological(a.tournament || {}, b.tournament || {}));
+
+        let low36 = null;
+        let wins = 0;
+        let top5 = 0;
+        let top10 = 0;
+
+        eventLogs.forEach((ev) => {
+          if (ev.rounds.length === 2) {
+            if (low36 === null || ev.totalStrokes < low36) {
+              low36 = ev.totalStrokes;
+            }
+          } else if (ev.rounds.length > 2) {
+            const first36 = ev.rounds[0].strokes + ev.rounds[1].strokes;
+            if (low36 === null || first36 < low36) low36 = first36;
+          }
+
+          const rankNum = parseFinishRank(ev.finishPos);
+          if (rankNum === 1) wins += 1;
+          if (rankNum !== null && rankNum <= 5) top5 += 1;
+          if (rankNum !== null && rankNum <= 10) top10 += 1;
+        });
+
+        let eagles = 0;
+        let birdies = 0;
+        pRounds.forEach((r) => {
+          if (Array.isArray(r.holes) && r.holes.length === 18) {
+            r.holes.forEach((h) => {
+              const sc = Number(h.score);
+              const par = Number(h.par);
+              if (sc > 0 && par > 0) {
+                if (sc - par <= -2) eagles += 1;
+                else if (sc - par === -1) birdies += 1;
+              }
+            });
+          }
+        });
+
+        if (pRounds.length === 0) {
+          return {
+            player: p,
+            events: 0,
+            rounds: 0,
+            strokes: 0,
+            avg: null,
+            vsParAvg: null,
+            low18: null,
+            low36: null,
+            parOrBetter: 0,
+            wins: 0,
+            top5: 0,
+            top10: 0,
+            eagles: 0,
+            birdies: 0,
+            eventLogs: []
+          };
+        }
+
+        const strokes = pRounds.reduce((sum, r) => sum + r.strokes, 0);
+        const totalPar = pRounds.reduce((sum, r) => sum + r.par, 0);
+        const low18 = Math.min(...pRounds.map((r) => r.strokes));
+        const parOrBetter = pRounds.filter((r) => r.strokes <= r.par).length;
+
+        return {
+          player: p,
+          events: eventLogs.length,
+          rounds: pRounds.length,
+          strokes,
+          avg: strokes / pRounds.length,
+          vsParAvg: (strokes - totalPar) / pRounds.length,
+          low18,
+          low36,
+          parOrBetter,
+          wins,
+          top5,
+          top10,
+          eagles,
+          birdies,
+          eventLogs
+        };
+      })
+      .filter((row) => row.rounds >= minRoundsFilter)
+      .sort((a, b) => {
+        if (sortField === 'name') {
+          return getSortLastName(a.player.name).localeCompare(getSortLastName(b.player.name));
+        }
+        if (sortField === 'rounds') {
+          return b.rounds - a.rounds || (a.avg ?? 999) - (b.avg ?? 999);
+        }
+        if (sortField === 'low') {
+          return (a.low18 ?? 999) - (b.low18 ?? 999) || (a.avg ?? 999) - (b.avg ?? 999);
+        }
+        if (sortField === 'parOrBetter') {
+          return b.parOrBetter - a.parOrBetter || (a.avg ?? 999) - (b.avg ?? 999);
+        }
+        if (sortField === 'wins') {
+          return b.wins - a.wins || b.top5 - a.top5 || (a.avg ?? 999) - (b.avg ?? 999);
+        }
+        return (a.avg ?? 999) - (b.avg ?? 999) || b.rounds - a.rounds;
+      });
+  }, [scopeMode, seasonRoster, genderRoster, activeRounds, compMap, minRoundsFilter, sortField]);
 
   const inDesignTabText = useMemo(() => {
-    const header = ['Player', 'Cl.', 'Rds.', 'Strokes', 'Avg.', 'Low', 'Par or Better'].join('\t');
+    const header = [
+      'Player',
+      scopeMode === 'season' ? 'Cl.' : 'Seasons',
+      'Events',
+      'Rds.',
+      'Strokes',
+      'Avg.',
+      'Low 18',
+      'Low 36',
+      'Par or Better',
+      'Wins',
+      'Top 5',
+      'Top 10'
+    ].join('\t');
+
     const lines = playerStats.map((s) =>
       [
         s.player.name,
-        s.player.classYear,
+        scopeMode === 'season'
+          ? s.player.displayClassYear || s.player.classYear || '-'
+          : (s.player.seasons || []).join(', ') || '-',
+        String(s.events),
         String(s.rounds),
         s.rounds > 0 ? String(s.strokes) : '-',
         s.avg !== null ? s.avg.toFixed(2) : '-',
-        s.low !== null ? String(s.low) : '-',
-        String(s.parOrBetter)
+        s.low18 !== null ? String(s.low18) : '-',
+        s.low36 !== null ? String(s.low36) : '-',
+        String(s.parOrBetter),
+        String(s.wins),
+        String(s.top5),
+        String(s.top10)
       ].join('\t')
     );
     return [header, ...lines].join('\n');
-  }, [playerStats]);
+  }, [playerStats, scopeMode]);
+
+  const handleCopyInDesign = () => {
+    const ta = document.createElement('textarea');
+    ta.value = inDesignTabText;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+    } catch {
+      // ignore
+    }
+    document.body.removeChild(ta);
+    setCopiedMode('indesign');
+    onNotify(
+      `Copied tab-delimited ${
+        scopeMode === 'season' ? `${selectedSeason} season` : 'career'
+      } stats table for InDesign.`
+    );
+    setTimeout(() => setCopiedMode(''), 2000);
+  };
+
+  const handleDownloadCsv = () => {
+    const csvLines = inDesignTabText
+      .split('\n')
+      .map((line) =>
+        line
+          .split('\t')
+          .map((cell) => `"${String(cell).replace(/"/g, '""')}"`)
+          .join(',')
+      )
+      .join('\n');
+    const tag = scopeMode === 'season' ? selectedSeason : 'career';
+    downloadTextFile(
+      `gettysburg_${gender === 'M' ? 'mens' : 'womens'}_golf_stats_${tag}.csv`,
+      csvLines,
+      'text/csv;charset=utf-8;'
+    );
+    onNotify(`Downloaded ${tag} statistics CSV.`);
+  };
 
   return (
     <div className="space-y-6">
+      {/* HEADER & SCOPE CONTROLS */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-extrabold text-slate-900">
-              {gender === 'M' ? "Men's Golf" : "Women's Golf"} Season Statistics ({selectedSeason})
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-900 px-2.5 py-0.5 rounded-full">
+              {renderLucideIcon(Layers, 'w-3.5 h-3.5')} Pillar 4 &bull; SID Season &amp; Career Compiler
+            </span>
+            <h2 className="text-lg font-extrabold text-slate-900 mt-1">
+              {gender === 'M' ? "Men's Golf" : "Women's Golf"}{' '}
+              {scopeMode === 'season'
+                ? `${selectedSeason} Season Statistics`
+                : 'All-Time Career Statistics'}
             </h2>
             <p className="text-xs text-slate-500">
-              Individual stroke averages, low 18-hole rounds, and par-or-better totals.
+              Compile team and individual stroke averages, par-or-better rounds, birdies/eagles, and click any golfer to inspect their tournament log.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              navigator.clipboard.writeText(inDesignTabText);
-              setCopied(true);
-              onNotify('Copied tab-delimited InDesign stats table to clipboard.');
-              setTimeout(() => setCopied(false), 2000);
-            }}
-            className="inline-flex items-center gap-1.5 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold px-3.5 py-2 rounded-lg cursor-pointer"
-          >
-            {copied
-              ? renderLucideIcon(Check, 'w-3.5 h-3.5 text-amber-400')
-              : renderLucideIcon(Copy, 'w-3.5 h-3.5')}
-            {copied ? 'Copied!' : 'Copy InDesign Tab-Delimited Table'}
-          </button>
-        </div>
 
-        <div className="overflow-x-auto border border-slate-200 rounded-lg">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 text-slate-600 uppercase border-b">
-              <tr>
-                <th className="py-2.5 px-3">Student-Athlete</th>
-                <th className="py-2.5 px-3">Cl.</th>
-                <th className="py-2.5 px-3 text-center">Rds.</th>
-                <th className="py-2.5 px-3 text-center">Strokes</th>
-                <th className="py-2.5 px-3 text-center">Avg.</th>
-                <th className="py-2.5 px-3 text-center">Low</th>
-                <th className="py-2.5 px-3 text-center">Par or Better</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {playerStats.map((s) => (
-                <tr key={s.player.id} className="hover:bg-slate-50">
-                  <td className="py-2.5 px-3 font-bold text-slate-900">{s.player.name}</td>
-                  <td className="py-2.5 px-3 text-slate-600">{s.player.classYear}</td>
-                  <td className="py-2.5 px-3 text-center">{s.rounds}</td>
-                  <td className="py-2.5 px-3 text-center">{s.rounds > 0 ? s.strokes : '—'}</td>
-                  <td className="py-2.5 px-3 text-center font-extrabold text-emerald-900">
-                    {s.avg !== null ? s.avg.toFixed(2) : '—'}
-                  </td>
-                  <td className="py-2.5 px-3 text-center font-bold">{s.low ?? '—'}</td>
-                  <td className="py-2.5 px-3 text-center">{s.parOrBetter}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ============================================================================
-// 9. PILLAR 5: RECORD BOOK & ALL-TIME LEADERBOARDS (INCLUDING HOLES-IN-ONE)
-// ============================================================================
-function RecordBookSection({ gender, genderRoster, tournaments, allGenderRounds }) {
-  const playerMap = useMemo(
-    () => Object.fromEntries(genderRoster.map((p) => [p.id, p])),
-    [genderRoster]
-  );
-  const trnMap = useMemo(
-    () => Object.fromEntries(tournaments.map((t) => [t.id, t])),
-    [tournaments]
-  );
-
-  const low18 = useMemo(() => {
-    return [...allGenderRounds]
-      .sort((a, b) => a.strokes - b.strokes || a.strokes - a.par - (b.strokes - b.par))
-      .slice(0, 10);
-  }, [allGenderRounds]);
-
-  const holesInOne = useMemo(() => {
-    const aces = [];
-    allGenderRounds.forEach((r) => {
-      if (!Array.isArray(r.holes)) return;
-      r.holes.forEach((h) => {
-        if (Number(h.score) === 1) {
-          const trn = trnMap[r.tournamentId] || {};
-          aces.push({
-            id: `${r.id}_h${h.hole}`,
-            player: playerMap[r.playerId]?.name || 'Unknown',
-            date: r.roundDate || trn.startDate || '',
-            tournament: trn.name || '—',
-            roundNum: r.roundNum,
-            hole: h.hole,
-            yards: h.yards || 0,
-            season: r.season
-          });
-        }
-      });
-    });
-    return aces.sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  }, [allGenderRounds, playerMap, trnMap]);
-
-  return (
-    <div className="space-y-6">
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          {renderLucideIcon(Trophy, 'w-5 h-5 text-amber-500')}
-          <h2 className="text-base font-extrabold text-slate-900">
-            {gender === 'M' ? "Men's Golf" : "Women's Golf"} All-Time Low 18-Hole Rounds
-          </h2>
-        </div>
-
-        <div className="overflow-x-auto border border-slate-200 rounded-lg">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 text-slate-600 uppercase border-b">
-              <tr>
-                <th className="py-2.5 px-3">Rank</th>
-                <th className="py-2.5 px-3">Golfer</th>
-                <th className="py-2.5 px-3 text-center">Score</th>
-                <th className="py-2.5 px-3 text-center">vs Par</th>
-                <th className="py-2.5 px-3">Tournament</th>
-                <th className="py-2.5 px-3">Season</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {low18.map((r, idx) => (
-                <tr key={r.id} className="hover:bg-slate-50">
-                  <td className="py-2.5 px-3 font-extrabold text-slate-400">#{idx + 1}</td>
-                  <td className="py-2.5 px-3 font-bold text-slate-900">
-                    {playerMap[r.playerId]?.name || 'Unknown'}
-                  </td>
-                  <td className="py-2.5 px-3 text-center font-extrabold text-emerald-900">
-                    {r.strokes}
-                  </td>
-                  <td className="py-2.5 px-3 text-center font-bold">
-                    {formatToPar(r.strokes - r.par)}
-                  </td>
-                  <td className="py-2.5 px-3 text-slate-600">
-                    {trnMap[r.tournamentId]?.name || '—'}
-                  </td>
-                  <td className="py-2.5 px-3 text-slate-500">{r.season}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* ALL-TIME HOLES-IN-ONE REGISTRY */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            {renderLucideIcon(Award, 'w-5 h-5 text-emerald-700')}
-            <h2 className="text-base font-extrabold text-slate-900">
-              {gender === 'M' ? "Men's Golf" : "Women's Golf"} All-Time Holes-in-One (
-              {holesInOne.length})
-            </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyInDesign}
+              className="inline-flex items-center gap-1.5 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold px-3.5 py-2 rounded-lg cursor-pointer transition"
+            >
+              {copiedMode === 'indesign'
+                ? renderLucideIcon(Check, 'w-3.5 h-3.5 text-amber-400')
+                : renderLucideIcon(Copy, 'w-3.5 h-3.5')}
+              {copiedMode === 'indesign' ? 'Copied InDesign Table!' : 'Copy InDesign Tab Table'}
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadCsv}
+              className="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-extrabold px-3 py-2 rounded-lg cursor-pointer transition"
+            >
+              {renderLucideIcon(Download, 'w-3.5 h-3.5')}
+              Export CSV
+            </button>
           </div>
-          <span className="text-[11px] font-bold text-slate-500">
-            Auto-populated from hole-by-hole scorecards
+        </div>
+
+        {/* FILTER & SORT TOOLBAR */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Season vs Career Toggle */}
+            <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-slate-50">
+              <button
+                type="button"
+                onClick={() => setScopeMode('season')}
+                className={`px-3 py-1.5 text-xs font-extrabold cursor-pointer transition ${
+                  scopeMode === 'season'
+                    ? 'bg-emerald-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {selectedSeason} Season
+              </button>
+              <button
+                type="button"
+                onClick={() => setScopeMode('career')}
+                className={`px-3 py-1.5 text-xs font-extrabold cursor-pointer transition ${
+                  scopeMode === 'career'
+                    ? 'bg-emerald-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                Career Totals
+              </button>
+            </div>
+
+            {/* Segment Filter */}
+            <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-slate-50">
+              {['ALL', 'FALL', 'SPRING'].map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  onClick={() => setTermFilter?.(term)}
+                  className={`px-2.5 py-1.5 text-xs font-extrabold cursor-pointer transition ${
+                    termFilter === term
+                      ? 'bg-slate-800 text-white'
+                      : 'text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {term}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold uppercase text-slate-500">Min Rds:</span>
+              <select
+                value={minRoundsFilter}
+                onChange={(e) => setMinRoundsFilter(Number(e.target.value))}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 cursor-pointer"
+              >
+                <option value={0}>All Roster (0+)</option>
+                <option value={1}>1+ Rounds</option>
+                <option value={4}>4+ Rounds</option>
+                <option value={8}>8+ Rounds</option>
+                <option value={12}>12+ Rounds</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold uppercase text-slate-500">Sort By:</span>
+              <select
+                value={sortField}
+                onChange={(e) => setSortField(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 cursor-pointer"
+              >
+                <option value="avg">Scoring Average</option>
+                <option value="rounds">Rounds Played</option>
+                <option value="low">Low 18-Hole Round</option>
+                <option value="parOrBetter">Par or Better Rounds</option>
+                <option value="wins">Wins / Top-5s</option>
+                <option value="name">Golfer Last Name</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* TEAM SCORING SUMMARY STRIP */}
+      {teamCompiler.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {teamCompiler.map((sq) => {
+            const teamAvg = sq.rounds > 0 ? (sq.strokes / sq.rounds).toFixed(2) : '—';
+            const teamVsParAvg =
+              sq.rounds > 0 ? ((sq.strokes - sq.par) / sq.rounds).toFixed(2) : null;
+            return (
+              <div
+                key={sq.squad}
+                className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2.5"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <span
+                    className={`text-xs font-black uppercase px-2.5 py-0.5 rounded ${
+                      sq.squad === 'A'
+                        ? 'bg-emerald-900 text-white'
+                        : sq.squad === 'B'
+                        ? 'bg-amber-300 text-emerald-950'
+                        : 'bg-cyan-700 text-white'
+                    }`}
+                  >
+                    Gettysburg [{sq.squad}] Team Summary
+                  </span>
+                  <span className="text-xs font-bold text-slate-500">{sq.rounds} Team Rds</span>
+                </div>
+                <div className="grid grid-cols-4 gap-2 text-center pt-1">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-slate-400">Team Avg</div>
+                    <div className="text-base font-black text-emerald-950">{teamAvg}</div>
+                    {teamVsParAvg !== null && (
+                      <div className="text-[10px] font-semibold text-slate-500">
+                        ({Number(teamVsParAvg) >= 0 ? `+${teamVsParAvg}` : teamVsParAvg})
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-slate-400">Low Team 18</div>
+                    <div className="text-base font-black text-slate-900">{sq.low18 ?? '—'}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-slate-400">Wins</div>
+                    <div className="text-base font-black text-amber-700">{sq.wins}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-slate-400">Top-3s</div>
+                    <div className="text-base font-black text-slate-900">{sq.top3}</div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* INDIVIDUAL STATISTICS TABLE WITH EXPANDABLE TOURNAMENT LOGS */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+            Individual Player Statistics ({playerStats.length} Golfers)
+          </h3>
+          <span className="text-[11px] text-slate-500">
+            Click any golfer row to inspect tournament-by-tournament scores
           </span>
         </div>
 
@@ -8016,39 +8352,165 @@ function RecordBookSection({ gender, genderRoster, tournaments, allGenderRounds 
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 text-slate-600 uppercase border-b">
               <tr>
-                <th className="py-2.5 px-3">Date</th>
-                <th className="py-2.5 px-3">Golfer</th>
-                <th className="py-2.5 px-3">Tournament</th>
-                <th className="py-2.5 px-3 text-center">Round</th>
-                <th className="py-2.5 px-3 text-center">Hole</th>
-                <th className="py-2.5 px-3 text-center">Yardage</th>
+                <th className="py-2.5 px-3">Student-Athlete</th>
+                <th className="py-2.5 px-2 text-center">
+                  {scopeMode === 'season' ? 'Cl.' : 'Yrs'}
+                </th>
+                <th className="py-2.5 px-2 text-center">Ev.</th>
+                <th className="py-2.5 px-2 text-center">Rds.</th>
+                <th className="py-2.5 px-2.5 text-center">Strokes</th>
+                <th className="py-2.5 px-2.5 text-center">Avg.</th>
+                <th className="py-2.5 px-2 text-center">vs Par</th>
+                <th className="py-2.5 px-2 text-center">Low 18</th>
+                <th className="py-2.5 px-2 text-center">Low 36</th>
+                <th className="py-2.5 px-2 text-center">Par/Btr</th>
+                <th className="py-2.5 px-2 text-center">Eag / Brd</th>
+                <th className="py-2.5 px-2 text-center">W / T5 / T10</th>
               </tr>
             </thead>
             <tbody className="divide-y">
-              {holesInOne.length === 0 ? (
+              {playerStats.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-slate-500">
-                    No Holes-in-One logged yet. Any hole scored as 1 during ingestion appears here
-                    automatically.
+                  <td colSpan={12} className="py-6 text-center text-slate-500">
+                    No golfer rounds match the active filters yet.
                   </td>
                 </tr>
               ) : (
-                holesInOne.map((ace) => (
-                  <tr key={ace.id} className="hover:bg-amber-50/40">
-                    <td className="py-2.5 px-3 text-slate-600">
-                      {formatDateMDYYYY(ace.date) || '—'}
-                    </td>
-                    <td className="py-2.5 px-3 font-bold text-slate-900">{ace.player}</td>
-                    <td className="py-2.5 px-3 text-slate-700">{ace.tournament}</td>
-                    <td className="py-2.5 px-3 text-center font-semibold">Rd {ace.roundNum}</td>
-                    <td className="py-2.5 px-3 text-center font-extrabold text-emerald-900">
-                      #{ace.hole}
-                    </td>
-                    <td className="py-2.5 px-3 text-center text-slate-600">
-                      {ace.yards ? `${ace.yards} yds` : '—'}
-                    </td>
-                  </tr>
-                ))
+                playerStats.map((s) => {
+                  const isExpanded = expandedGolferId === s.player.id;
+                  return (
+                    <React.Fragment key={s.player.id}>
+                      <tr
+                        onClick={() =>
+                          setExpandedGolferId(isExpanded ? '' : s.player.id)
+                        }
+                        className={`cursor-pointer transition ${
+                          isExpanded ? 'bg-emerald-50/70' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">
+                          <span className="inline-block w-4 text-emerald-800 font-black">
+                            {s.eventLogs.length > 0 ? (isExpanded ? '▾' : '▸') : ''}
+                          </span>
+                          {s.player.name}
+                        </td>
+                        <td className="py-2.5 px-2 text-center text-slate-600 whitespace-nowrap">
+                          {scopeMode === 'season'
+                            ? s.player.displayClassYear || s.player.classYear || '—'
+                            : (s.player.seasons || []).length > 0
+                            ? `${(s.player.seasons || []).length}Y`
+                            : '—'}
+                        </td>
+                        <td className="py-2.5 px-2 text-center text-slate-700">{s.events}</td>
+                        <td className="py-2.5 px-2 text-center font-semibold">{s.rounds}</td>
+                        <td className="py-2.5 px-2.5 text-center text-slate-700">
+                          {s.rounds > 0 ? s.strokes : '—'}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-center font-black text-emerald-900">
+                          {s.avg !== null ? s.avg.toFixed(2) : '—'}
+                        </td>
+                        <td className="py-2.5 px-2 text-center font-bold text-slate-600">
+                          {s.vsParAvg !== null
+                            ? s.vsParAvg >= 0
+                              ? `+${s.vsParAvg.toFixed(2)}`
+                              : s.vsParAvg.toFixed(2)
+                            : '—'}
+                        </td>
+                        <td className="py-2.5 px-2 text-center font-extrabold text-slate-900">
+                          {s.low18 ?? '—'}
+                        </td>
+                        <td className="py-2.5 px-2 text-center font-bold text-slate-700">
+                          {s.low36 ?? '—'}
+                        </td>
+                        <td className="py-2.5 px-2 text-center font-bold text-emerald-800">
+                          {s.parOrBetter}
+                        </td>
+                        <td className="py-2.5 px-2 text-center text-slate-600 whitespace-nowrap">
+                          {s.eagles > 0 || s.birdies > 0
+                            ? `${s.eagles} / ${s.birdies}`
+                            : '—'}
+                        </td>
+                        <td className="py-2.5 px-2 text-center font-semibold text-slate-700 whitespace-nowrap">
+                          {s.wins} / {s.top5} / {s.top10}
+                        </td>
+                      </tr>
+
+                      {isExpanded && s.eventLogs.length > 0 && (
+                        <tr className="bg-slate-50">
+                          <td colSpan={12} className="p-3.5">
+                            <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2">
+                              <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-950">
+                                {s.player.name} — Tournament Log ({s.eventLogs.length} Events)
+                              </div>
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-xs border-collapse">
+                                  <thead>
+                                    <tr className="border-b border-slate-200 text-[10px] uppercase text-slate-500">
+                                      <th className="py-1.5 px-2 text-left">Date</th>
+                                      <th className="py-1.5 px-2 text-left">Tournament</th>
+                                      <th className="py-1.5 px-2 text-center">Squad</th>
+                                      <th className="py-1.5 px-2 text-center">Rounds</th>
+                                      <th className="py-1.5 px-2 text-center">Total</th>
+                                      <th className="py-1.5 px-2 text-center">vs Par</th>
+                                      <th className="py-1.5 px-2 text-center">Finish</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {s.eventLogs.map((ev) => (
+                                      <tr key={ev.tournamentId}>
+                                        <td className="py-1.5 px-2 text-slate-500 whitespace-nowrap">
+                                          {formatTournamentDateRange(
+                                            ev.tournament?.startDate,
+                                            ev.tournament?.endDate
+                                          )}
+                                        </td>
+                                        <td className="py-1.5 px-2 font-bold text-slate-900">
+                                          {ev.tournament?.name || ev.tournamentId}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-center font-bold">
+                                          {ev.squad === 'IND' ? 'Ind.' : `Team ${ev.squad}`}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-center font-semibold">
+                                          {ev.rounds.map((r, idx) => (
+                                            <span key={r.id}>
+                                              {idx > 0 ? '-' : ''}
+                                              <span
+                                                className={
+                                                  r.strokes < r.par
+                                                    ? 'text-red-600 font-extrabold'
+                                                    : ''
+                                                }
+                                              >
+                                                {r.strokes}
+                                              </span>
+                                            </span>
+                                          ))}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-center font-black text-slate-900">
+                                          {ev.totalStrokes}
+                                        </td>
+                                        <td
+                                          className={`py-1.5 px-2 text-center font-bold ${
+                                            ev.toPar < 0 ? 'text-red-600' : 'text-slate-600'
+                                          }`}
+                                        >
+                                          {formatToPar(ev.toPar)}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-center font-bold text-emerald-900">
+                                          {ev.finishPos || '—'}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })
               )}
             </tbody>
           </table>
