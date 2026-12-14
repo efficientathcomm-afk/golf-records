@@ -8987,9 +8987,6 @@ function RecordBookSection({
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider bg-rose-100 text-rose-900 px-2.5 py-0.5 rounded-full">
-              {renderLucideIcon(Trophy, 'w-3.5 h-3.5')} Pillar 5 &bull; Program Record Book &amp; Archives
-            </span>
             <h2 className="text-lg font-extrabold text-slate-900 mt-1">
               {gender === 'M' ? "Men's Golf" : "Women's Golf"} All-Time Record Book &amp; Historical Search
             </h2>
