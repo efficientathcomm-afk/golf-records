@@ -4831,7 +4831,11 @@ function TournamentIngestionSection({
           if (activeTournament && activeTournament.courseId !== existingMatchedCourse.id) {
             await onSaveComp?.({
               ...activeTournament,
-              courseId: existingMatchedCourse.id
+              courseId: existingMatchedCourse.id,
+              teamPlace: payload.teamPlace ? String(payload.teamPlace) : activeTournament.teamPlace || '',
+              bTeamPlace: payload.bTeamPlace ? String(payload.bTeamPlace) : activeTournament.bTeamPlace || '',
+              cTeamPlace: payload.cTeamPlace ? String(payload.cTeamPlace) : activeTournament.cTeamPlace || '',
+              totalTeams: Number(payload.totalTeams) || activeTournament.totalTeams || 0
             });
           }
         }
@@ -5439,7 +5443,11 @@ function TournamentIngestionSection({
                       if (savedCourse?.id) {
                         await onSaveComp?.({
                           ...activeTournament,
-                          courseId: savedCourse.id
+                          courseId: savedCourse.id,
+                          teamPlace: teamPlace.trim() || activeTournament.teamPlace || '',
+                          bTeamPlace: bTeamPlace.trim() || activeTournament.bTeamPlace || '',
+                          cTeamPlace: cTeamPlace.trim() || activeTournament.cTeamPlace || '',
+                          totalTeams: Number(totalTeams) || activeTournament.totalTeams || 0
                         });
                       }
                       setMissingCoursePrompt(null);
