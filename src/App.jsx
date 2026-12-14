@@ -7980,6 +7980,8 @@ function SeasonCareerCompilerSection({
           .sort((a, b) => compareEventsChronological(a.tournament || {}, b.tournament || {}));
 
         let low36 = null;
+        let low54 = null;
+        let low72 = null;
         let wins = 0;
         let top5 = 0;
         let top10 = 0;
@@ -7989,9 +7991,19 @@ function SeasonCareerCompilerSection({
             if (low36 === null || ev.totalStrokes < low36) {
               low36 = ev.totalStrokes;
             }
-          } else if (ev.rounds.length > 2) {
+          } else if (ev.rounds.length === 3) {
             const first36 = ev.rounds[0].strokes + ev.rounds[1].strokes;
             if (low36 === null || first36 < low36) low36 = first36;
+            if (low54 === null || ev.totalStrokes < low54) {
+              low54 = ev.totalStrokes;
+            }
+          } else if (ev.rounds.length >= 4) {
+            const first36 = ev.rounds[0].strokes + ev.rounds[1].strokes;
+            const first54 = first36 + ev.rounds[2].strokes;
+            const first72 = first54 + ev.rounds[3].strokes;
+            if (low36 === null || first36 < low36) low36 = first36;
+            if (low54 === null || first54 < low54) low54 = first54;
+            if (low72 === null || first72 < low72) low72 = first72;
           }
 
           const rankNum = parseFinishRank(ev.finishPos);
@@ -8025,6 +8037,8 @@ function SeasonCareerCompilerSection({
             vsParAvg: null,
             low18: null,
             low36: null,
+            low54: null,
+            low72: null,
             parOrBetter: 0,
             wins: 0,
             top5: 0,
@@ -8049,6 +8063,8 @@ function SeasonCareerCompilerSection({
           vsParAvg: (strokes - totalPar) / pRounds.length,
           low18,
           low36,
+          low54,
+          low72,
           parOrBetter,
           wins,
           top5,
@@ -8089,6 +8105,8 @@ function SeasonCareerCompilerSection({
       'Avg.',
       'Low 18',
       'Low 36',
+      'Low 54',
+      'Low 72',
       'Par or Better',
       'Wins',
       'Top 5',
@@ -8107,6 +8125,8 @@ function SeasonCareerCompilerSection({
         s.avg !== null ? s.avg.toFixed(2) : '-',
         s.low18 !== null ? String(s.low18) : '-',
         s.low36 !== null ? String(s.low36) : '-',
+        s.low54 !== null ? String(s.low54) : '-',
+        s.low72 !== null ? String(s.low72) : '-',
         String(s.parOrBetter),
         String(s.wins),
         String(s.top5),
@@ -8363,7 +8383,11 @@ function SeasonCareerCompilerSection({
                 <th className="py-2.5 px-2 text-center">vs Par</th>
                 <th className="py-2.5 px-2 text-center">Low 18</th>
                 <th className="py-2.5 px-2 text-center">Low 36</th>
-                <th className="py-2.5 px-2 text-center">Par/Btr</th>
+                <th className="py-2.5 px-2 text-center">Low 54</th>
+                <th className="py-2.5 px-2 text-center">Low 72</th>
+                <th className="py-2.5 px-2 text-center" title="Par or Better Rounds">
+                  Par or Better
+                </th>
                 <th className="py-2.5 px-2 text-center">Eag / Brd</th>
                 <th className="py-2.5 px-2 text-center">W / T5 / T10</th>
               </tr>
@@ -8371,7 +8395,7 @@ function SeasonCareerCompilerSection({
             <tbody className="divide-y">
               {playerStats.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="py-6 text-center text-slate-500">
+                  <td colSpan={14} className="py-6 text-center text-slate-500">
                     No golfer rounds match the active filters yet.
                   </td>
                 </tr>
@@ -8422,6 +8446,12 @@ function SeasonCareerCompilerSection({
                         <td className="py-2.5 px-2 text-center font-bold text-slate-700">
                           {s.low36 ?? '—'}
                         </td>
+                        <td className="py-2.5 px-2 text-center font-bold text-slate-700">
+                          {s.low54 ?? '—'}
+                        </td>
+                        <td className="py-2.5 px-2 text-center font-bold text-slate-700">
+                          {s.low72 ?? '—'}
+                        </td>
                         <td className="py-2.5 px-2 text-center font-bold text-emerald-800">
                           {s.parOrBetter}
                         </td>
@@ -8437,7 +8467,7 @@ function SeasonCareerCompilerSection({
 
                       {isExpanded && s.eventLogs.length > 0 && (
                         <tr className="bg-slate-50">
-                          <td colSpan={12} className="p-3.5">
+                          <td colSpan={14} className="p-3.5">
                             <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2">
                               <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-950">
                                 {s.player.name} — Tournament Log ({s.eventLogs.length} Events)
