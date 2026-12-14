@@ -1231,48 +1231,8 @@ export default function App() {
         setCloudStatus('error');
         setCloudDetail(formatCloudError(err));
       }
+      setStatusBanner(`Merged "${dup.title}" into "${primary.title}".`);
     }
-    setStatusBanner(`Imported ${toSave.length} tournaments into ${selectedSeason} schedule.`);
-  };
-
-  const mergeCanonicalSeries = async (primaryId, duplicateId) => {
-    const primary = eventSeries.find((s) => s.id === primaryId);
-    const dup = eventSeries.find((s) => s.id === duplicateId);
-    if (!primary || !dup || primary.id === dup.id) return;
-
-    const merged = {
-      ...primary,
-      aliases: Array.from(new Set([...(primary.aliases || []), ...(dup.aliases || []), dup.title]))
-    };
-
-    setEventSeries((prev) =>
-      prev.filter((s) => s.id !== dup.id).map((s) => (s.id === primary.id ? merged : s))
-    );
-    setTournaments((prev) =>
-      prev.map((t) =>
-        t.canonicalEventId === dup.id
-          ? { ...t, canonicalEventId: primary.id, canonicalEventTitle: primary.title }
-          : t
-      )
-    );
-
-    if (db) {
-      try {
-        await ensureSignedIn();
-        await withTimeout(
-          Promise.all([
-            setDoc(doc(db, GOLF_COLLECTIONS.eventSeries, merged.id), merged),
-            deleteDoc(doc(db, GOLF_COLLECTIONS.eventSeries, dup.id))
-          ]),
-          8000
-        );
-        setCloudStatus('synced');
-      } catch (err) {
-        setCloudStatus('error');
-        setCloudDetail(formatCloudError(err));
-      }
-    }
-    setStatusBanner(`Merged "${dup.title}" into "${primary.title}".`);
   };
 
   const deleteCompetitionItem = async (id) => {
@@ -1290,25 +1250,65 @@ export default function App() {
     setStatusBanner('Tournament removed from schedule.');
   };
 
-  const handleAddCourse = async (courseObj) => {
+  const handleSaveCourse = async (courseObj) => {
     if (!courseObj.name.trim()) return;
-    const newEntry = {
-      id: `crs-${Date.now()}`,
+    const isEdit = Boolean(courseObj.id);
+    const courseId = courseObj.id || `crs-${Date.now()}`;
+
+    const cleanHoles = (holesArr) => {
+      if (!Array.isArray(holesArr) || holesArr.length !== 18) return [];
+      const hasData = holesArr.some(
+        (h) => (Number(h.yards) || 0) > 0 || (Number(h.par) && Number(h.par) !== 4)
+      );
+      if (!hasData && !courseObj.keepBlankHoles) return [];
+      return holesArr.map((h, idx) => ({
+        hole: idx + 1,
+        par: Number(h.par) || 4,
+        yards: Number(h.yards) || 0
+      }));
+    };
+
+    const menHolesClean = cleanHoles(courseObj.menHoles);
+    const womenHolesClean = cleanHoles(courseObj.womenHoles);
+
+    const computedMenPar =
+      menHolesClean.length === 18
+        ? menHolesClean.reduce((s, h) => s + h.par, 0)
+        : Number(courseObj.menPar) || 72;
+    const computedMenYds =
+      menHolesClean.length === 18 && menHolesClean.some((h) => h.yards > 0)
+        ? menHolesClean.reduce((s, h) => s + h.yards, 0)
+        : Number(courseObj.menYardage) || 0;
+
+    const computedWomenPar =
+      womenHolesClean.length === 18
+        ? womenHolesClean.reduce((s, h) => s + h.par, 0)
+        : Number(courseObj.womenPar) || 72;
+    const computedWomenYds =
+      womenHolesClean.length === 18 && womenHolesClean.some((h) => h.yards > 0)
+        ? womenHolesClean.reduce((s, h) => s + h.yards, 0)
+        : Number(courseObj.womenYardage) || 0;
+
+    const savedEntry = {
+      id: courseId,
       name: courseObj.name.trim(),
       city: courseObj.city.trim(),
-      menPar: Number(courseObj.menPar) || 72,
-      menYardage: Number(courseObj.menYardage) || 0,
-      womenPar: Number(courseObj.womenPar) || 72,
-      womenYardage: Number(courseObj.womenYardage) || 0,
-      menHoles: courseObj.menHoles || [],
-      womenHoles: courseObj.womenHoles || []
+      menPar: computedMenPar,
+      menYardage: computedMenYds,
+      womenPar: computedWomenPar,
+      womenYardage: computedWomenYds,
+      menHoles: menHolesClean,
+      womenHoles: womenHolesClean
     };
-    setCourses((prev) => [...prev, newEntry]);
+
+    setCourses((prev) =>
+      isEdit ? prev.map((c) => (c.id === courseId ? savedEntry : c)) : [...prev, savedEntry]
+    );
     await persistDocToFirestore(
       GOLF_COLLECTIONS.courses,
-      newEntry.id,
-      newEntry,
-      `Saved course ${newEntry.name}`
+      savedEntry.id,
+      savedEntry,
+      `${isEdit ? 'Updated' : 'Saved'} course ${savedEntry.name}`
     );
   };
 
@@ -1931,6 +1931,7 @@ export default function App() {
             seasonRoster={seasonRoster}
             genderRoster={genderRoster}
             seasonComps={seasonComps}
+            seasonRounds={seasonRounds}
             genderCompetitions={genderCompetitions}
             genderSeries={genderSeries}
             courses={courses}
@@ -1946,7 +1947,7 @@ export default function App() {
             onCommitBulkSchedule={commitBulkScheduleRows}
             onMergeSeries={mergeCanonicalSeries}
             onDeleteComp={deleteCompetitionItem}
-            onAddCourse={handleAddCourse}
+            onSaveCourse={handleSaveCourse}
             onSaveSeason={persistSeasonItem}
             onNotify={setStatusBanner}
           />
@@ -1959,6 +1960,8 @@ export default function App() {
             courses={courses}
             existingRounds={seasonRounds}
             onCommitTournament={commitIngestedTournament}
+            onSaveCourse={handleSaveCourse}
+            onSaveComp={persistCompetitionItem}
             onDeleteRound={handleDeleteSingleRound}
             onDeleteTournamentRounds={handleDeleteTournamentRounds}
             onGoToSchedule={() => {
@@ -2250,6 +2253,7 @@ function MasterDataSection({
   seasonRoster,
   genderRoster,
   seasonComps,
+  seasonRounds,
   genderCompetitions,
   genderSeries,
   courses,
@@ -2265,11 +2269,146 @@ function MasterDataSection({
   onCommitBulkSchedule,
   onMergeSeries,
   onDeleteComp,
-  onAddCourse,
+  onSaveCourse,
   onSaveSeason,
   onNotify
 }) {
   const [name, setName] = useState('');
+  // Course form state (supports creating, clicking to edit, and 18-hole par/yardage layouts)
+  const [editingCourseId, setEditingCourseId] = useState('');
+  const [courseTeeTab, setCourseTeeTab] = useState(gender); // 'M' | 'W'
+  const [expandedCourseId, setExpandedCourseId] = useState('');
+  const [newCourse, setNewCourse] = useState({
+    name: '',
+    city: '',
+    menPar: 72,
+    menYardage: '',
+    womenPar: 72,
+    womenYardage: '',
+    menHoles: buildBlank18Holes(null, 72),
+    womenHoles: buildBlank18Holes(null, 72),
+    keepBlankHoles: false
+  });
+
+  const resetCourseForm = () => {
+    setEditingCourseId('');
+    setNewCourse({
+      name: '',
+      city: '',
+      menPar: 72,
+      menYardage: '',
+      womenPar: 72,
+      womenYardage: '',
+      menHoles: buildBlank18Holes(null, 72),
+      womenHoles: buildBlank18Holes(null, 72),
+      keepBlankHoles: false
+    });
+  };
+
+  const loadCourseIntoForm = (c) => {
+    setEditingCourseId(c.id);
+    const hasMen18 = Array.isArray(c.menHoles) && c.menHoles.length === 18;
+    const hasWomen18 = Array.isArray(c.womenHoles) && c.womenHoles.length === 18;
+    setNewCourse({
+      name: c.name || '',
+      city: c.city || '',
+      menPar: c.menPar || 72,
+      menYardage: c.menYardage || '',
+      womenPar: c.womenPar || 72,
+      womenYardage: c.womenYardage || '',
+      menHoles: buildBlank18Holes(hasMen18 ? c.menHoles : null, c.menPar || 72),
+      womenHoles: buildBlank18Holes(hasWomen18 ? c.womenHoles : null, c.womenPar || 72),
+      keepBlankHoles: hasMen18 || hasWomen18
+    });
+  };
+
+  const updateCourseHoleField = (teeGender, holeIdx, field, rawValue) => {
+    const key = teeGender === 'M' ? 'menHoles' : 'womenHoles';
+    const parKey = teeGender === 'M' ? 'menPar' : 'womenPar';
+    const ydsKey = teeGender === 'M' ? 'menYardage' : 'womenYardage';
+    const numVal = Number(rawValue) || 0;
+
+    setNewCourse((prev) => {
+      const updatedHoles = prev[key].map((h, i) =>
+        i === holeIdx ? { ...h, [field]: field === 'par' ? numVal || 4 : numVal } : h
+      );
+      const sumPar = updatedHoles.reduce((s, h) => s + (Number(h.par) || 4), 0);
+      const sumYds = updatedHoles.reduce((s, h) => s + (Number(h.yards) || 0), 0);
+      return {
+        ...prev,
+        [key]: updatedHoles,
+        [parKey]: sumPar,
+        [ydsKey]: sumYds > 0 ? sumYds : prev[ydsKey],
+        keepBlankHoles: true
+      };
+    });
+  };
+
+  // Precompute committed team finishes & counted 4-of-5 team scores per tournament for Master Schedule
+  const tournamentScheduleResults = useMemo(() => {
+    const map = {};
+    seasonComps.forEach((t) => {
+      const tRounds = seasonRounds.filter(
+        (r) => r.tournamentId === t.id && r.status === 'OK' && typeof r.strokes === 'number'
+      );
+
+      const computeSquadTotal = (sqCode) => {
+        const sqRounds = tRounds.filter(
+          (r) => (r.squad || (r.role === 'ind' ? 'IND' : 'A')) === sqCode
+        );
+        if (sqRounds.length === 0) return null;
+
+        const byRound = {};
+        sqRounds.forEach((r) => {
+          const rn = Number(r.roundNum) || 1;
+          if (!byRound[rn]) byRound[rn] = {};
+          const prev = byRound[rn][r.playerId];
+          const hasHoles = Array.isArray(r.holes) && r.holes.length === 18;
+          const prevHoles = Array.isArray(prev?.holes) && prev.holes.length === 18;
+          if (!prev || (hasHoles && !prevHoles)) {
+            byRound[rn][r.playerId] = r;
+          }
+        });
+
+        let totalStrokes = 0;
+        let totalPar = 0;
+        let roundCount = 0;
+
+        Object.values(byRound).forEach((playersObj) => {
+          const list = Object.values(playersObj);
+          const counted = list.filter((r) => r.counted);
+          const active =
+            counted.length > 0
+              ? counted
+              : [...list].sort((a, b) => a.strokes - b.strokes).slice(0, 4);
+          totalStrokes += active.reduce((s, r) => s + Number(r.strokes), 0);
+          totalPar += active.reduce((s, r) => s + Number(r.par), 0);
+          roundCount += 1;
+        });
+
+        return roundCount > 0 ? { strokes: totalStrokes, toPar: totalStrokes - totalPar } : null;
+      };
+
+      map[t.id] = {
+        aScore: computeSquadTotal('A'),
+        bScore: computeSquadTotal('B'),
+        cScore: computeSquadTotal('C')
+      };
+    });
+    return map;
+  }, [seasonComps, seasonRounds]);
+
+  const seriesUsageCounts = useMemo(() => {
+    const counts = {};
+    genderCompetitions.forEach((c) => {
+      if (c.canonicalEventId) {
+        counts[c.canonicalEventId] = (counts[c.canonicalEventId] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [genderCompetitions]);
+
+  // Roster form & modal state
   const [classYear, setClassYear] = useState('Fr.');
   const [hometown, setHometown] = useState('');
   const [highSchool, setHighSchool] = useState('');
@@ -2277,21 +2416,18 @@ function MasterDataSection({
   const [pronunciation, setPronunciation] = useState('');
   const [aliasesInput, setAliasesInput] = useState('');
   const [overrideLinkId, setOverrideLinkId] = useState('');
-
+  const [rosterSearch, setRosterSearch] = useState('');
   const [bulkLines, setBulkLines] = useState('');
   const [pendingPasteQueue, setPendingPasteQueue] = useState(null);
-  const [rosterSearch, setRosterSearch] = useState('');
-
   const [showCarryOverModal, setShowCarryOverModal] = useState(false);
   const [carryOverSourceSeason, setCarryOverSourceSeason] = useState('');
   const [carryOverSelectedIds, setCarryOverSelectedIds] = useState([]);
   const [carryOverBumpClass, setCarryOverBumpClass] = useState(true);
-
   const [showMergeModal, setShowMergeModal] = useState(false);
   const [mergePrimaryId, setMergePrimaryId] = useState('');
   const [mergeDuplicateId, setMergeDuplicateId] = useState('');
 
-  // Tournament schedule form state
+  // Schedule form & modal state
   const [editingCompId, setEditingCompId] = useState('');
   const [compDate, setCompDate] = useState('');
   const [compEndDate, setCompEndDate] = useState('');
@@ -2303,25 +2439,11 @@ function MasterDataSection({
   const [isConference, setIsConference] = useState(false);
   const [isPostseason, setIsPostseason] = useState(false);
   const [overrideSeriesId, setOverrideSeriesId] = useState('');
-
   const [bulkScheduleLines, setBulkScheduleLines] = useState('');
   const [pendingScheduleQueue, setPendingScheduleQueue] = useState(null);
-
   const [showSeriesMergeModal, setShowSeriesMergeModal] = useState(false);
   const [seriesPrimaryId, setSeriesPrimaryId] = useState('');
   const [seriesDuplicateId, setSeriesDuplicateId] = useState('');
-
-  // Course form state
-  const [newCourse, setNewCourse] = useState({
-    name: '',
-    city: '',
-    menPar: 72,
-    menYardage: '',
-    womenPar: 72,
-    womenYardage: ''
-  });
-
-  // Season form state
   const [newSeasonId, setNewSeasonId] = useState('');
 
   const singleMatchPreview = useMemo(() => {
@@ -2333,16 +2455,6 @@ function MasterDataSection({
     if (!compName.trim()) return null;
     return resolveCanonicalEventSeries(compName, genderSeries);
   }, [compName, genderSeries]);
-
-  const seriesUsageCounts = useMemo(() => {
-    const counts = {};
-    for (const c of genderCompetitions) {
-      if (c.canonicalEventId) {
-        counts[c.canonicalEventId] = (counts[c.canonicalEventId] || 0) + 1;
-      }
-    }
-    return counts;
-  }, [genderCompetitions]);
 
   const filteredRoster = useMemo(() => {
     const q = rosterSearch.trim().toLowerCase();
@@ -3270,7 +3382,7 @@ function MasterDataSection({
                     {selectedSeason} Schedule ({seasonComps.length} Tournaments)
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Click any row to edit date, site, or CC / Postseason flags
+                    Click any row to edit date, site, or CC / Postseason flags &bull; Committed results auto-display
                   </p>
                 </div>
 
@@ -3281,9 +3393,9 @@ function MasterDataSection({
                         <th className="py-2 px-2 text-left">Date</th>
                         <th className="py-2 px-1.5 text-center">Order</th>
                         <th className="py-2 px-3 text-left">Tournament</th>
-                        <th className="py-2 px-3 text-left">Canonical Series</th>
                         <th className="py-2 px-2 text-center">Rds</th>
                         <th className="py-2 px-2 text-center">Site</th>
+                        <th className="py-2 px-3 text-left">Result / Team Score</th>
                         <th className="py-2 px-2 text-right">Action</th>
                       </tr>
                     </thead>
@@ -3302,6 +3414,18 @@ function MasterDataSection({
                           const posInDay = sameDayGroup.findIndex((item) => item.id === c.id);
                           const hasSameDayPeers = sameDayGroup.length > 1;
                           const isEditing = editingCompId === c.id;
+                          const resInfo = tournamentScheduleResults[c.id] || {};
+                          const aPlaceFmt = formatOrdinalPlace(c.teamPlace);
+                          const bPlaceFmt = formatOrdinalPlace(c.bTeamPlace);
+                          const cPlaceFmt = formatOrdinalPlace(c.cTeamPlace);
+                          const hasAnyResult =
+                            Boolean(aPlaceFmt) ||
+                            Boolean(bPlaceFmt) ||
+                            Boolean(cPlaceFmt) ||
+                            Boolean(resInfo.aScore) ||
+                            Boolean(resInfo.bScore) ||
+                            Boolean(resInfo.cScore);
+
                           return (
                             <tr
                               key={c.id}
@@ -3345,27 +3469,105 @@ function MasterDataSection({
                                   <span className="text-slate-400">—</span>
                                 )}
                               </td>
-                              <td className="py-2.5 px-3 font-bold text-slate-900">
-                                {c.name}
-                                {c.isConference && (
-                                  <span className="ml-2 text-[10px] font-bold bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded">
-                                    CC
-                                  </span>
-                                )}
-                                {c.isPostseason && (
-                                  <span className="ml-1.5 text-[10px] font-bold bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded">
-                                    POST
-                                  </span>
+                              <td className="py-2.5 px-3">
+                                <div className="font-bold text-slate-900">
+                                  {c.name}
+                                  {c.isConference && (
+                                    <span className="ml-2 text-[10px] font-bold bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded">
+                                      CC
+                                    </span>
+                                  )}
+                                  {c.isPostseason && (
+                                    <span className="ml-1.5 text-[10px] font-bold bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded">
+                                      POST
+                                    </span>
+                                  )}
+                                </div>
+                                {c.canonicalEventTitle && c.canonicalEventTitle !== c.name && (
+                                  <div className="text-[10px] text-slate-500">
+                                    Series: {c.canonicalEventTitle}
+                                  </div>
                                 )}
                               </td>
-                              <td className="py-2.5 px-3 text-slate-600">
-                                {c.canonicalEventTitle || '—'}
-                              </td>
-                              <td className="py-2.5 px-2 text-center font-semibold text-slate-700">
+                              <td className="py-2.5 px-2 text-center font-semibold text-slate-700 whitespace-nowrap">
                                 {Number(c.totalRounds) || 1}R ({(Number(c.totalRounds) || 1) * 18})
                               </td>
                               <td className="py-2.5 px-2 text-center uppercase text-slate-600">
                                 {c.locationType || 'neutral'}
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                {!hasAnyResult ? (
+                                  <span className="text-slate-400">—</span>
+                                ) : (
+                                  <div className="space-y-1">
+                                    {(aPlaceFmt || resInfo.aScore) && (
+                                      <div className="flex items-center gap-1.5">
+                                        {aPlaceFmt && (
+                                          <span className="text-[11px] font-black bg-emerald-900 text-white px-1.5 py-0.5 rounded">
+                                            {aPlaceFmt}
+                                            {c.totalTeams ? `/${c.totalTeams}` : ''}
+                                          </span>
+                                        )}
+                                        {resInfo.aScore && (
+                                          <span className="font-extrabold text-slate-900">
+                                            {resInfo.aScore.strokes}{' '}
+                                            <span
+                                              className={
+                                                resInfo.aScore.toPar < 0
+                                                  ? 'text-red-600 font-black'
+                                                  : 'text-slate-600 font-bold'
+                                              }
+                                            >
+                                              ({formatToPar(resInfo.aScore.toPar)})
+                                            </span>
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                    {(bPlaceFmt || resInfo.bScore) && (
+                                      <div className="flex items-center gap-1.5 text-[11px]">
+                                        <span className="font-extrabold bg-amber-100 text-amber-950 px-1.5 py-0.2 rounded">
+                                          [B] {bPlaceFmt || 'Team'}
+                                        </span>
+                                        {resInfo.bScore && (
+                                          <span className="font-bold text-slate-700">
+                                            {resInfo.bScore.strokes}{' '}
+                                            <span
+                                              className={
+                                                resInfo.bScore.toPar < 0
+                                                  ? 'text-red-600 font-black'
+                                                  : 'text-slate-500'
+                                              }
+                                            >
+                                              ({formatToPar(resInfo.bScore.toPar)})
+                                            </span>
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                    {(cPlaceFmt || resInfo.cScore) && (
+                                      <div className="flex items-center gap-1.5 text-[11px]">
+                                        <span className="font-extrabold bg-cyan-100 text-cyan-950 px-1.5 py-0.2 rounded">
+                                          [C] {cPlaceFmt || 'Team'}
+                                        </span>
+                                        {resInfo.cScore && (
+                                          <span className="font-bold text-slate-700">
+                                            {resInfo.cScore.strokes}{' '}
+                                            <span
+                                              className={
+                                                resInfo.cScore.toPar < 0
+                                                  ? 'text-red-600 font-black'
+                                                  : 'text-slate-500'
+                                              }
+                                            >
+                                              ({formatToPar(resInfo.cScore.toPar)})
+                                            </span>
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
                               </td>
                               <td
                                 className="py-2.5 px-2 text-right"
@@ -3435,28 +3637,36 @@ function MasterDataSection({
       )}
 
       {/* ================================================================= */}
-      {/* COURSES SUB-SECTION                                               */}
+      {/* COURSES SUB-SECTION (WITH EDITING & 18-HOLE TEE-SET LAYOUTS)       */}
       {/* ================================================================= */}
       {masterSection === 'courses' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await onAddCourse(newCourse);
-              setNewCourse({
-                name: '',
-                city: '',
-                menPar: 72,
-                menYardage: '',
-                womenPar: 72,
-                womenYardage: ''
+              await onSaveCourse({
+                ...(editingCourseId ? { id: editingCourseId } : {}),
+                ...newCourse
               });
+              resetCourseForm();
             }}
-            className="lg:col-span-4 bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3"
+            className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3"
           >
-            <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-900">
-              Add Course &amp; Tee-Set Profile
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-900">
+                {editingCourseId ? 'Edit Course & Tee-Set Profile' : 'Add Course & Tee-Set Profile'}
+              </h2>
+              {editingCourseId && (
+                <button
+                  type="button"
+                  onClick={resetCourseForm}
+                  className="text-[11px] font-bold text-slate-500 hover:text-emerald-900 underline cursor-pointer"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
+
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Course Name *</label>
               <input
@@ -3467,6 +3677,7 @@ function MasterDataSection({
                 className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
               />
             </div>
+
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">City, State</label>
               <input
@@ -3477,6 +3688,7 @@ function MasterDataSection({
                 className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
               />
             </div>
+
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Men&apos;s Par</label>
@@ -3500,6 +3712,7 @@ function MasterDataSection({
                 />
               </div>
             </div>
+
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -3525,54 +3738,330 @@ function MasterDataSection({
                 />
               </div>
             </div>
+
+            {/* 18-Hole Par & Yardage Tee-Set Editor */}
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                  18-Hole Par &amp; Yardage Layout
+                </span>
+                <div className="inline-flex rounded-md border border-slate-300 overflow-hidden text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setCourseTeeTab('M')}
+                    className={`px-2 py-0.5 cursor-pointer ${
+                      courseTeeTab === 'M'
+                        ? 'bg-emerald-900 text-white'
+                        : 'bg-slate-50 text-slate-600'
+                    }`}
+                  >
+                    Men&apos;s Tees
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCourseTeeTab('W')}
+                    className={`px-2 py-0.5 cursor-pointer ${
+                      courseTeeTab === 'W'
+                        ? 'bg-emerald-900 text-white'
+                        : 'bg-slate-50 text-slate-600'
+                    }`}
+                  >
+                    Women&apos;s Tees
+                  </button>
+                </div>
+              </div>
+
+              {(() => {
+                const activeHoles =
+                  courseTeeTab === 'M' ? newCourse.menHoles : newCourse.womenHoles;
+                const renderNineBlock = (sliceStart, sliceEnd, label) => {
+                  const nine = activeHoles.slice(sliceStart, sliceEnd);
+                  const ninePar = nine.reduce((s, h) => s + (Number(h.par) || 4), 0);
+                  const nineYds = nine.reduce((s, h) => s + (Number(h.yards) || 0), 0);
+                  return (
+                    <div className="overflow-x-auto border border-slate-200 rounded-md">
+                      <table className="w-full text-[10px] border-collapse">
+                        <thead>
+                          <tr className="bg-slate-100 text-slate-600">
+                            <th className="p-1 text-left">Hole</th>
+                            {nine.map((h) => (
+                              <th key={h.hole} className="p-1 text-center">
+                                {h.hole}
+                              </th>
+                            ))}
+                            <th className="p-1 text-center font-extrabold bg-slate-200">{label}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr className="border-b border-slate-100">
+                            <td className="p-1 font-bold text-slate-600">Par</td>
+                            {nine.map((h, i) => (
+                              <td key={h.hole} className="p-0.5 text-center">
+                                <input
+                                  type="number"
+                                  min="3"
+                                  max="6"
+                                  value={h.par}
+                                  onChange={(e) =>
+                                    updateCourseHoleField(
+                                      courseTeeTab,
+                                      sliceStart + i,
+                                      'par',
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-7 text-center border border-slate-300 rounded py-0.5 bg-white font-bold"
+                                />
+                              </td>
+                            ))}
+                            <td className="p-1 text-center font-extrabold bg-slate-50 text-emerald-900">
+                              {ninePar}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="p-1 font-bold text-slate-600">Yds</td>
+                            {nine.map((h, i) => (
+                              <td key={h.hole} className="p-0.5 text-center">
+                                <input
+                                  type="number"
+                                  value={h.yards || ''}
+                                  placeholder="—"
+                                  onChange={(e) =>
+                                    updateCourseHoleField(
+                                      courseTeeTab,
+                                      sliceStart + i,
+                                      'yards',
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-9 text-center border border-slate-300 rounded py-0.5 bg-white"
+                                />
+                              </td>
+                            ))}
+                            <td className="p-1 text-center font-bold bg-slate-50 text-slate-700">
+                              {nineYds || '—'}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                };
+
+                return (
+                  <div className="space-y-2">
+                    {renderNineBlock(0, 9, 'OUT')}
+                    {renderNineBlock(9, 18, 'IN')}
+                  </div>
+                );
+              })()}
+            </div>
+
             <button
               type="submit"
               className="w-full bg-emerald-900 hover:bg-emerald-800 text-white font-bold text-xs py-2.5 rounded-md transition cursor-pointer"
             >
-              Save Course Profile
+              {editingCourseId ? 'Update Course Profile' : 'Save Course Profile'}
             </button>
           </form>
 
-          <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-900 mb-4">
-              Shared Course &amp; Tee-Set Registry ({courses.length})
-            </h2>
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 uppercase text-slate-500">
-                  <th className="py-2 px-3 text-left">Course</th>
-                  <th className="py-2 px-3 text-left">Location</th>
-                  <th className="py-2 px-3 text-center">Men&apos;s Par / Yds</th>
-                  <th className="py-2 px-3 text-center">Women&apos;s Par / Yds</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {courses.map((c) => (
-                  <tr key={c.id} className="hover:bg-slate-50">
-                    <td className="py-2.5 px-3 font-bold text-slate-900">
-                      {c.name}
-                      {Array.isArray(c.menHoles) && c.menHoles.length === 18 && (
-                        <span className="ml-2 text-[10px] font-bold bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded">
-                          18H M
-                        </span>
-                      )}
-                      {Array.isArray(c.womenHoles) && c.womenHoles.length === 18 && (
-                        <span className="ml-1 text-[10px] font-bold bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded">
-                          18H W
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-600">{c.city || '—'}</td>
-                    <td className="py-2.5 px-3 text-center font-semibold">
-                      Par {c.menPar} {c.menYardage ? `• ${c.menYardage} yds` : ''}
-                    </td>
-                    <td className="py-2.5 px-3 text-center font-semibold">
-                      Par {c.womenPar} {c.womenYardage ? `• ${c.womenYardage} yds` : ''}
-                    </td>
+          <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-900">
+                Shared Course &amp; Tee-Set Registry ({courses.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Click any course row to edit or inspect 18-hole pars &amp; yardages
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 uppercase text-slate-500">
+                    <th className="py-2 px-3 text-left">Course</th>
+                    <th className="py-2 px-3 text-left">Location</th>
+                    <th className="py-2 px-3 text-center">Men&apos;s Par / Yds</th>
+                    <th className="py-2 px-3 text-center">Women&apos;s Par / Yds</th>
+                    <th className="py-2 px-2 text-right">18H Card</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {courses.map((c) => {
+                    const hasMenHoles = Array.isArray(c.menHoles) && c.menHoles.length === 18;
+                    const hasWomenHoles =
+                      Array.isArray(c.womenHoles) && c.womenHoles.length === 18;
+                    const isEditing = editingCourseId === c.id;
+                    const isCardOpen = expandedCourseId === c.id;
+
+                    return (
+                      <React.Fragment key={c.id}>
+                        <tr
+                          onClick={() => loadCourseIntoForm(c)}
+                          className={
+                            isEditing
+                              ? 'bg-amber-50/80 cursor-pointer'
+                              : 'hover:bg-emerald-50/50 cursor-pointer'
+                          }
+                        >
+                          <td className="py-2.5 px-3 font-bold text-slate-900">
+                            {c.name}
+                            {hasMenHoles && (
+                              <span className="ml-2 text-[10px] font-bold bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded">
+                                18H M
+                              </span>
+                            )}
+                            {hasWomenHoles && (
+                              <span className="ml-1 text-[10px] font-bold bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded">
+                                18H W
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-600">{c.city || '—'}</td>
+                          <td className="py-2.5 px-3 text-center font-semibold">
+                            Par {c.menPar} {c.menYardage ? `• ${c.menYardage} yds` : ''}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-semibold">
+                            Par {c.womenPar} {c.womenYardage ? `• ${c.womenYardage} yds` : ''}
+                          </td>
+                          <td
+                            className="py-2.5 px-2 text-right"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {hasMenHoles || hasWomenHoles ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedCourseId(isCardOpen ? '' : c.id)
+                                }
+                                className="text-[11px] font-bold text-emerald-900 hover:underline cursor-pointer"
+                              >
+                                {isCardOpen ? 'Hide' : 'View 18H'}
+                              </button>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                        </tr>
+
+                        {isCardOpen && (hasMenHoles || hasWomenHoles) && (
+                          <tr className="bg-slate-50">
+                            <td colSpan={5} className="p-3 space-y-2">
+                              {[
+                                { label: "Men's Tee Layout", holes: hasMenHoles ? c.menHoles : null },
+                                {
+                                  label: "Women's Tee Layout",
+                                  holes: hasWomenHoles ? c.womenHoles : null
+                                }
+                              ]
+                                .filter((tItem) => tItem.holes)
+                                .map((tItem) => {
+                                  const outPar = tItem.holes
+                                    .slice(0, 9)
+                                    .reduce((s, h) => s + (Number(h.par) || 0), 0);
+                                  const inPar = tItem.holes
+                                    .slice(9, 18)
+                                    .reduce((s, h) => s + (Number(h.par) || 0), 0);
+                                  const outYds = tItem.holes
+                                    .slice(0, 9)
+                                    .reduce((s, h) => s + (Number(h.yards) || 0), 0);
+                                  const inYds = tItem.holes
+                                    .slice(9, 18)
+                                    .reduce((s, h) => s + (Number(h.yards) || 0), 0);
+                                  return (
+                                    <div
+                                      key={tItem.label}
+                                      className="overflow-x-auto bg-white border border-slate-200 rounded-md p-2"
+                                    >
+                                      <div className="text-[10px] font-extrabold uppercase text-emerald-900 mb-1">
+                                        {tItem.label} (Par {outPar + inPar}
+                                        {outYds + inYds > 0 ? ` • ${outYds + inYds} yds` : ''})
+                                      </div>
+                                      <table className="w-full text-[10px] border-collapse">
+                                        <thead>
+                                          <tr className="bg-slate-100 text-slate-600">
+                                            <th className="p-1 text-left">Hole</th>
+                                            {tItem.holes.slice(0, 9).map((h) => (
+                                              <th key={h.hole} className="p-1 text-center">
+                                                {h.hole}
+                                              </th>
+                                            ))}
+                                            <th className="p-1 text-center font-bold bg-slate-200">
+                                              OUT
+                                            </th>
+                                            {tItem.holes.slice(9, 18).map((h) => (
+                                              <th key={h.hole} className="p-1 text-center">
+                                                {h.hole}
+                                              </th>
+                                            ))}
+                                            <th className="p-1 text-center font-bold bg-slate-200">
+                                              IN
+                                            </th>
+                                            <th className="p-1 text-center font-extrabold bg-emerald-100 text-emerald-950">
+                                              TOT
+                                            </th>
+                                          </tr>
+                                        </thead>
+                                        <tbody>
+                                          <tr className="border-b border-slate-100">
+                                            <td className="p-1 font-bold text-slate-700">Par</td>
+                                            {tItem.holes.slice(0, 9).map((h) => (
+                                              <td key={h.hole} className="p-1 text-center font-bold">
+                                                {h.par}
+                                              </td>
+                                            ))}
+                                            <td className="p-1 text-center font-bold bg-slate-50">
+                                              {outPar}
+                                            </td>
+                                            {tItem.holes.slice(9, 18).map((h) => (
+                                              <td key={h.hole} className="p-1 text-center font-bold">
+                                                {h.par}
+                                              </td>
+                                            ))}
+                                            <td className="p-1 text-center font-bold bg-slate-50">
+                                              {inPar}
+                                            </td>
+                                            <td className="p-1 text-center font-extrabold bg-emerald-50">
+                                              {outPar + inPar}
+                                            </td>
+                                          </tr>
+                                          {outYds + inYds > 0 && (
+                                            <tr className="text-slate-500">
+                                              <td className="p-1 font-semibold">Yds</td>
+                                              {tItem.holes.slice(0, 9).map((h) => (
+                                                <td key={h.hole} className="p-1 text-center">
+                                                  {h.yards || '—'}
+                                                </td>
+                                              ))}
+                                              <td className="p-1 text-center font-bold bg-slate-50">
+                                                {outYds || '—'}
+                                              </td>
+                                              {tItem.holes.slice(9, 18).map((h) => (
+                                                <td key={h.hole} className="p-1 text-center">
+                                                  {h.yards || '—'}
+                                                </td>
+                                              ))}
+                                              <td className="p-1 text-center font-bold bg-slate-50">
+                                                {inYds || '—'}
+                                              </td>
+                                              <td className="p-1 text-center font-bold bg-emerald-50/60">
+                                                {outYds + inYds}
+                                              </td>
+                                            </tr>
+                                          )}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  );
+                                })}
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -4132,6 +4621,8 @@ function TournamentIngestionSection({
   courses,
   existingRounds,
   onCommitTournament,
+  onSaveCourse,
+  onSaveComp,
   onDeleteRound,
   onDeleteTournamentRounds,
   onGoToSchedule
@@ -4153,6 +4644,7 @@ function TournamentIngestionSection({
   const [expandedRowKey, setExpandedRowKey] = useState('');
   const [showHoleTemplateEditor, setShowHoleTemplateEditor] = useState(false);
   const [saveHolesToCourse, setSaveHolesToCourse] = useState(true);
+  const [missingCoursePrompt, setMissingCoursePrompt] = useState(null);
 
   const activeTournament = useMemo(() => {
     return (
@@ -4235,136 +4727,47 @@ function TournamentIngestionSection({
       if (payload.cTeamPlace) setCTeamPlace(String(payload.cTeamPlace));
       if (payload.totalTeams) setTotalTeams(String(payload.totalTeams));
 
+      let activeTemplateForCourse = holeTemplate;
       if (Array.isArray(payload.holeTemplate) && payload.holeTemplate.length === 18) {
-        setHoleTemplate(
-          payload.holeTemplate.map((h, i) => ({
-            hole: i + 1,
-            par: Number(h.par) || 4,
-            yards: Number(h.yards) || 0,
-            score: ''
-          }))
-        );
+        activeTemplateForCourse = payload.holeTemplate.map((h, i) => ({
+          hole: i + 1,
+          par: Number(h.par) || 4,
+          yards: Number(h.yards) || 0,
+          score: ''
+        }));
+        setHoleTemplate(activeTemplateForCourse);
       }
 
-      // Case 1: Structured player-round entries returned by /api/clippd
-      if (Array.isArray(payload.entries) && payload.entries.length > 0) {
-        const mapped = payload.entries.map((item, idx) => {
-          const identity = resolveAthleteIdentity(item.playerName, genderRoster);
-          return {
-            tempKey: `clippd_api_${tournamentNum}_${idx}`,
-            playerName: identity.athlete?.name || item.playerName,
-            playerId: identity.athlete?.id || '',
-            matchType: identity.matchType,
-            roundNum: Number(item.roundNum) || 1,
-            strokes: Number(item.strokes) || defaultRoundPar,
-            par: Number(item.par) || defaultRoundPar,
-            squad: item.squad || 'A',
-            counted: (item.squad || 'A') !== 'IND',
-            finishPos: item.finishPos || '',
-            status: item.status || 'OK',
-            holes: Array.isArray(item.holes) && item.holes.length === 18 ? item.holes : []
-          };
-        });
-        const withCounted = recalculateCount4Of5(mapped);
-        setStagedRows(withCounted);
-        const holeCount = withCounted.filter((r) => r.holes?.length === 18).length;
-        setParseFeedback(
-          `Pulled ${withCounted.length} Gettysburg player-round entries from Clippd #${tournamentNum} (${holeCount} with 18-hole cards).${
-            payload.debugNote ? ` [${payload.debugNote}]` : ''
-          }`
-        );
-        return;
-      }
-
-      // Case 2: Raw HTML or text returned from /api/clippd for client-side DOM/Smart parsing
-      if (payload.playerHtml || payload.teamHtml) {
-        const parser = new DOMParser();
-        const extracted = [];
-
-        if (payload.teamHtml) {
-          const teamDoc = parser.parseFromString(payload.teamHtml, 'text/html');
-          let detectedTotalTeams = 0;
-          Array.from(teamDoc.querySelectorAll('tr')).forEach((tr) => {
-            const cells = Array.from(tr.querySelectorAll('td, th')).map((c) =>
-              c.textContent.replace(/\s+/g, ' ').trim()
-            );
-            if (cells.length < 4) return;
-            const posToken = cells[0];
-            if (/^T?\d+$/.test(posToken)) detectedTotalTeams++;
-            const joined = cells.join(' ');
-            if (/gettysburg\s*[\[(]c[\])]/i.test(joined) && /^T?\d+$/.test(posToken)) {
-              setCTeamPlace(posToken);
-            } else if (/gettysburg\s*[\[(]b[\])]/i.test(joined) && /^T?\d+$/.test(posToken)) {
-              setBTeamPlace(posToken);
-            } else if (/gettysburg/i.test(joined) && /^T?\d+$/.test(posToken)) {
-              setTeamPlace(posToken);
-            }
-          });
-          if (detectedTotalTeams > 0) setTotalTeams(String(detectedTotalTeams));
-        }
-
-        if (payload.playerHtml) {
-          const playerDoc = parser.parseFromString(payload.playerHtml, 'text/html');
-          Array.from(playerDoc.querySelectorAll('tr')).forEach((tr) => {
-            const cells = Array.from(tr.querySelectorAll('td')).map((c) =>
-              c.textContent.replace(/\s+/g, ' ').trim()
-            );
-            if (cells.length < 5) return;
-            const rowText = cells.join(' ');
-            if (!/gettysburg/i.test(rowText)) return;
-
-            let rowSquad = 'A';
-            if (/gettysburg\s*[\[(]c[\])]/i.test(rowText)) rowSquad = 'C';
-            else if (/gettysburg\s*[\[(]b[\])]/i.test(rowText)) rowSquad = 'B';
-            else if (/gettysburg\s*[\[(]ind[\])]/i.test(rowText)) rowSquad = 'IND';
-
-            const posToken = /^T?\d+$/.test(cells[0]) ? cells[0] : '';
-            const nameCell = cells.find(
-              (c) =>
-                /[a-zA-Z]{2,}\s+[a-zA-Z]{2,}/.test(c) &&
-                !/gettysburg/i.test(c) &&
-                !/^[+-]?\d+$/.test(c)
-            );
-            if (!nameCell) return;
-
-            const cleanPlayerName = nameCell
-              .replace(/gettysburg\s*[\[(]?[abind]*[\])]?/gi, '')
-              .trim();
-            const identity = resolveAthleteIdentity(cleanPlayerName, genderRoster);
-
-            const parRelTokens = cells.filter((c) => /^[+-]\d+$/.test(c) || c === 'E');
-            const perRoundRel =
-              parRelTokens.length >= 2 ? parRelTokens.slice(1) : parRelTokens;
-
-            perRoundRel.forEach((tok, rIdx) => {
-              const diff = tok === 'E' ? 0 : Number(tok);
-              if (!Number.isNaN(diff) && diff >= -15 && diff <= 55) {
-                extracted.push({
-                  tempKey: `clippd_html_${tournamentNum}_${extracted.length}_${rIdx}`,
-                  playerName: identity.athlete?.name || cleanPlayerName,
-                  playerId: identity.athlete?.id || '',
-                  matchType: identity.matchType,
-                  roundNum: rIdx + 1,
-                  strokes: defaultRoundPar + diff,
-                  par: defaultRoundPar,
-                  squad: rowSquad,
-                  counted: rowSquad !== 'IND',
-                  finishPos: posToken,
-                  status: 'OK',
-                  holes: []
-                });
-              }
-            });
-          });
-        }
-
-        if (extracted.length > 0) {
-          const withCounted = recalculateCount4Of5(extracted);
-          setStagedRows(withCounted);
-          setParseFeedback(
-            `Parsed ${withCounted.length} Gettysburg player-round entries from Clippd #${tournamentNum}!`
+      // Check if Clippd's course exists in Course & Tee Registry; if missing, prompt for confirmation
+      const pulledCourseName = String(payload.courseName || '').trim();
+      if (pulledCourseName) {
+        const normPulled = normalizePersonKey(pulledCourseName);
+        const existingMatchedCourse = courses.find((c) => {
+          const normExisting = normalizePersonKey(c.name);
+          return (
+            normExisting === normPulled ||
+            normExisting.includes(normPulled) ||
+            normPulled.includes(normExisting) ||
+            levenshtein(normExisting, normPulled) <= 2
           );
-          return;
+        });
+
+        if (!existingMatchedCourse) {
+          const sumPar = activeTemplateForCourse.reduce((s, h) => s + (Number(h.par) || 4), 0);
+          const sumYds = activeTemplateForCourse.reduce((s, h) => s + (Number(h.yards) || 0), 0);
+          setMissingCoursePrompt({
+            name: pulledCourseName,
+            city: String(payload.courseCity || '').trim(),
+            par: sumPar || 72,
+            yardage: sumYds || '',
+            holes: activeTemplateForCourse.map((h, i) => ({
+              hole: i + 1,
+              par: Number(h.par) || 4,
+              yards: Number(h.yards) || 0
+            }))
+          });
+        } else {
+          setMissingCoursePrompt(null);
         }
       }
 
@@ -4846,6 +5249,135 @@ function TournamentIngestionSection({
       {/* SOURCE INPUT CARD: CLIPPD SMART PASTE + COURSE 18-HOLE TEMPLATE */}
       {activeTournament && (
         <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
+          {/* Missing Course Confirmation Prompt */}
+          {missingCoursePrompt && (
+            <div className="bg-amber-50 border-2 border-amber-400 rounded-xl p-4 space-y-3 shadow-xs">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-900">
+                    {renderLucideIcon(MapPin, 'w-3.5 h-3.5 text-amber-700')}
+                    New Course Detected on Import — Confirmation Required
+                  </div>
+                  <p className="text-xs text-slate-700 mt-0.5">
+                    <strong>{missingCoursePrompt.name}</strong> is not yet in your Course &amp; Tee
+                    Registry. Confirm details below to add this course (with its{' '}
+                    {missingCoursePrompt.holes?.length === 18 ? '18-hole par & yardage layout' : 'par/yardage'})
+                    and link it to <strong>{activeTournament.name}</strong>.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMissingCoursePrompt(null)}
+                  className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                  title="Dismiss"
+                >
+                  {renderLucideIcon(X, 'w-4 h-4')}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Course Name *</label>
+                  <input
+                    type="text"
+                    value={missingCoursePrompt.name}
+                    onChange={(e) =>
+                      setMissingCoursePrompt({ ...missingCoursePrompt, name: e.target.value })
+                    }
+                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">City, State</label>
+                  <input
+                    type="text"
+                    value={missingCoursePrompt.city}
+                    onChange={(e) =>
+                      setMissingCoursePrompt({ ...missingCoursePrompt, city: e.target.value })
+                    }
+                    placeholder="e.g., Carlisle, PA"
+                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    {gender === 'M' ? "Men's Par" : "Women's Par"}
+                  </label>
+                  <input
+                    type="number"
+                    value={missingCoursePrompt.par}
+                    onChange={(e) =>
+                      setMissingCoursePrompt({
+                        ...missingCoursePrompt,
+                        par: Number(e.target.value) || 72
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    {gender === 'M' ? "Men's Yardage" : "Women's Yardage"}
+                  </label>
+                  <input
+                    type="number"
+                    value={missingCoursePrompt.yardage}
+                    onChange={(e) =>
+                      setMissingCoursePrompt({
+                        ...missingCoursePrompt,
+                        yardage: e.target.value
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setMissingCoursePrompt(null)}
+                  className="px-3 py-1.5 rounded-md text-xs font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Skip / Keep Existing Course
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!missingCoursePrompt.name.trim()) return;
+                    const newCourseId = `crs-${Date.now()}`;
+                    const cleanHoles =
+                      Array.isArray(missingCoursePrompt.holes) &&
+                      missingCoursePrompt.holes.length === 18
+                        ? missingCoursePrompt.holes
+                        : [];
+                    await onSaveCourse?.({
+                      id: newCourseId,
+                      name: missingCoursePrompt.name.trim(),
+                      city: missingCoursePrompt.city.trim(),
+                      menPar: gender === 'M' ? Number(missingCoursePrompt.par) || 72 : 72,
+                      menYardage: gender === 'M' ? Number(missingCoursePrompt.yardage) || 0 : 0,
+                      womenPar: gender === 'W' ? Number(missingCoursePrompt.par) || 72 : 72,
+                      womenYardage: gender === 'W' ? Number(missingCoursePrompt.yardage) || 0 : 0,
+                      menHoles: gender === 'M' ? cleanHoles : [],
+                      womenHoles: gender === 'W' ? cleanHoles : [],
+                      keepBlankHoles: cleanHoles.length === 18
+                    });
+                    await onSaveComp?.({
+                      ...activeTournament,
+                      courseId: newCourseId
+                    });
+                    setMissingCoursePrompt(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md text-xs font-extrabold bg-emerald-900 hover:bg-emerald-800 text-white shadow-xs cursor-pointer"
+                >
+                  {renderLucideIcon(Check, 'w-3.5 h-3.5 text-amber-400')}
+                  Confirm &amp; Add Course to Registry
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-2">
               <button
