@@ -8183,9 +8183,6 @@ function SeasonCareerCompilerSection({
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-900 px-2.5 py-0.5 rounded-full">
-              {renderLucideIcon(Layers, 'w-3.5 h-3.5')} Pillar 4 &bull; SID Season &amp; Career Compiler
-            </span>
             <h2 className="text-lg font-extrabold text-slate-900 mt-1">
               {gender === 'M' ? "Men's Golf" : "Women's Golf"}{' '}
               {scopeMode === 'season'
