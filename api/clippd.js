@@ -102,6 +102,7 @@ export default async function handler(req, res) {
 
     // 3. Extract Course 18-hole pars & yardages by roundId from playerLeaderboard.courses
     const coursesByRound = {};
+    const roundCoursesList = [];
     let holeTemplate = [];
     let detectedCourseName = '';
     let detectedCourseCity = '';
@@ -123,25 +124,43 @@ export default async function handler(req, res) {
       try {
         const parsedCourses = JSON.parse(courseArrayMatch[1]);
         parsedCourses.forEach((c) => {
-          if (!detectedCourseName && c.courseName) {
-            detectedCourseName = String(c.courseName).trim();
+          const cName = String(c.courseName || '').trim();
+          if (!detectedCourseName && cName) {
+            detectedCourseName = cName;
           }
           const rId = Number(c.roundId) || 1;
           const pars = Array.isArray(c.pars) && c.pars.length === 18 ? c.pars.map(Number) : [];
           const yards = Array.isArray(c.yards) && c.yards.length === 18 ? c.yards.map(Number) : [];
-          if (pars.length === 18) {
-            const built = pars.map((p, idx) => ({
-              hole: idx + 1,
-              par: p || 4,
-              yards: yards[idx] || 0
-            }));
-            coursesByRound[rId] = {
-              totalPar: Number(c.totalPar) || pars.reduce((s, n) => s + n, 0),
-              holes: built
-            };
-            if (holeTemplate.length === 0) {
-              holeTemplate = built;
-            }
+          const built =
+            pars.length === 18
+              ? pars.map((p, idx) => ({
+                  hole: idx + 1,
+                  par: p || 4,
+                  yards: yards[idx] || 0
+                }))
+              : [];
+          const totalPar =
+            Number(c.totalPar) || (pars.length === 18 ? pars.reduce((s, n) => s + n, 0) : 72);
+          const totalYards =
+            Number(c.totalYardage || c.yardage) ||
+            (yards.length === 18 ? yards.reduce((s, n) => s + n, 0) : 0);
+
+          coursesByRound[rId] = {
+            courseName: cName,
+            totalPar,
+            totalYards,
+            holes: built
+          };
+          roundCoursesList.push({
+            roundNum: rId,
+            courseName: cName,
+            city: detectedCourseCity,
+            par: totalPar,
+            yardage: totalYards,
+            holes: built
+          });
+          if (holeTemplate.length === 0 && built.length === 18) {
+            holeTemplate = built;
           }
         });
       } catch {
@@ -412,6 +431,7 @@ export default async function handler(req, res) {
       tournamentId: cleanId,
       courseName: detectedCourseName,
       courseCity: detectedCourseCity,
+      roundCourses: roundCoursesList,
       teamPlace,
       bTeamPlace,
       cTeamPlace,
