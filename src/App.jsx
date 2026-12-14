@@ -4100,7 +4100,7 @@ function recalculateCount4Of5(rows) {
   const groups = {};
   rows.forEach((row, idx) => {
     const sq = row.squad || 'A';
-    if (sq !== 'A' && sq !== 'B') return;
+    if (sq !== 'A' && sq !== 'B' && sq !== 'C') return;
     if (row.status !== 'OK' || !Number(row.strokes)) return;
     const key = `${sq}__R${Number(row.roundNum) || 1}`;
     if (!groups[key]) groups[key] = [];
@@ -4146,6 +4146,7 @@ function TournamentIngestionSection({
 
   const [teamPlace, setTeamPlace] = useState('');
   const [bTeamPlace, setBTeamPlace] = useState('');
+  const [cTeamPlace, setCTeamPlace] = useState('');
   const [totalTeams, setTotalTeams] = useState('');
 
   const [stagedRows, setStagedRows] = useState([]);
@@ -4176,6 +4177,7 @@ function TournamentIngestionSection({
     if (!activeTournament) return;
     setTeamPlace(activeTournament.teamPlace || '');
     setBTeamPlace(activeTournament.bTeamPlace || '');
+    setCTeamPlace(activeTournament.cTeamPlace || '');
     setTotalTeams(activeTournament.totalTeams ? String(activeTournament.totalTeams) : '');
     const crs = courses.find((c) => c.id === activeTournament.courseId);
     const savedHoles = gender === 'M' ? crs?.menHoles : crs?.womenHoles;
@@ -4230,6 +4232,7 @@ function TournamentIngestionSection({
 
       if (payload.teamPlace) setTeamPlace(String(payload.teamPlace));
       if (payload.bTeamPlace) setBTeamPlace(String(payload.bTeamPlace));
+      if (payload.cTeamPlace) setCTeamPlace(String(payload.cTeamPlace));
       if (payload.totalTeams) setTotalTeams(String(payload.totalTeams));
 
       if (Array.isArray(payload.holeTemplate) && payload.holeTemplate.length === 18) {
@@ -4289,7 +4292,9 @@ function TournamentIngestionSection({
             const posToken = cells[0];
             if (/^T?\d+$/.test(posToken)) detectedTotalTeams++;
             const joined = cells.join(' ');
-            if (/gettysburg\s*[\[(]b[\])]/i.test(joined) && /^T?\d+$/.test(posToken)) {
+            if (/gettysburg\s*[\[(]c[\])]/i.test(joined) && /^T?\d+$/.test(posToken)) {
+              setCTeamPlace(posToken);
+            } else if (/gettysburg\s*[\[(]b[\])]/i.test(joined) && /^T?\d+$/.test(posToken)) {
               setBTeamPlace(posToken);
             } else if (/gettysburg/i.test(joined) && /^T?\d+$/.test(posToken)) {
               setTeamPlace(posToken);
@@ -4309,7 +4314,8 @@ function TournamentIngestionSection({
             if (!/gettysburg/i.test(rowText)) return;
 
             let rowSquad = 'A';
-            if (/gettysburg\s*[\[(]b[\])]/i.test(rowText)) rowSquad = 'B';
+            if (/gettysburg\s*[\[(]c[\])]/i.test(rowText)) rowSquad = 'C';
+            else if (/gettysburg\s*[\[(]b[\])]/i.test(rowText)) rowSquad = 'B';
             else if (/gettysburg\s*[\[(]ind[\])]/i.test(rowText)) rowSquad = 'IND';
 
             const posToken = /^T?\d+$/.test(cells[0]) ? cells[0] : '';
@@ -4413,7 +4419,9 @@ function TournamentIngestionSection({
       const line = lines[i];
 
       // Detect Gettysburg squad context headers
-      if (/gettysburg\s*[\[(]?\s*b\s*[\])]?/i.test(line) || /gettysburg\s*-\s*blue/i.test(line)) {
+      if (/gettysburg\s*[\[(]?\s*c\s*[\])]?/i.test(line)) {
+        currentSquad = 'C';
+      } else if (/gettysburg\s*[\[(]?\s*b\s*[\])]?/i.test(line) || /gettysburg\s*-\s*blue/i.test(line)) {
         currentSquad = 'B';
       } else if (/gettysburg\s*[\[(]?\s*a\s*[\])]?/i.test(line)) {
         currentSquad = 'A';
@@ -4465,11 +4473,12 @@ function TournamentIngestionSection({
       const holeScores = extract18ScoresFromTokens(cols.slice(1));
       if (holeScores && cols[0] && /[a-zA-Z]{2,}/.test(cols[0])) {
         let rawName = cols[0]
-          .replace(/gettysburg\s*[\[(]?[abind]*[\])]?/gi, '')
+          .replace(/gettysburg\s*[\[(]?[abcind]*[\])]?/gi, '')
           .replace(/\((ind|i)\)/gi, '')
           .trim();
         let rowSquad = currentSquad;
-        if (/\(b\)|\[b\]/i.test(cols[0])) rowSquad = 'B';
+        if (/\(c\)|\[c\]/i.test(cols[0])) rowSquad = 'C';
+        else if (/\(b\)|\[b\]/i.test(cols[0])) rowSquad = 'B';
         if (/\(ind\)|\(i\)/i.test(cols[0])) rowSquad = 'IND';
 
         const identity = resolveAthleteIdentity(rawName, genderRoster);
@@ -4506,7 +4515,8 @@ function TournamentIngestionSection({
       // Or summary: "Andrew Ekstrom\t69\t69\t138"
       if (isGettysburgLine || cols.length >= 3) {
         let rowSquad = currentSquad;
-        if (/gettysburg\s*[\[(]b[\])]/i.test(line)) rowSquad = 'B';
+        if (/gettysburg\s*[\[(]c[\])]/i.test(line)) rowSquad = 'C';
+        else if (/gettysburg\s*[\[(]b[\])]/i.test(line)) rowSquad = 'B';
         else if (/gettysburg\s*[\[(]a[\])]/i.test(line)) rowSquad = 'A';
         else if (/\(ind\)|\[ind\]/i.test(line)) rowSquad = 'IND';
 
@@ -4660,10 +4670,13 @@ function TournamentIngestionSection({
   const stagingSummary = useMemo(() => {
     const aCounted = stagedRows.filter((r) => r.squad === 'A' && r.counted && r.status === 'OK');
     const bCounted = stagedRows.filter((r) => r.squad === 'B' && r.counted && r.status === 'OK');
+    const cCounted = stagedRows.filter((r) => r.squad === 'C' && r.counted && r.status === 'OK');
     const aTotal = aCounted.reduce((s, r) => s + (Number(r.strokes) || 0), 0);
     const aPar = aCounted.reduce((s, r) => s + (Number(r.par) || 0), 0);
     const bTotal = bCounted.reduce((s, r) => s + (Number(r.strokes) || 0), 0);
     const bPar = bCounted.reduce((s, r) => s + (Number(r.par) || 0), 0);
+    const cTotal = cCounted.reduce((s, r) => s + (Number(r.strokes) || 0), 0);
+    const cPar = cCounted.reduce((s, r) => s + (Number(r.par) || 0), 0);
 
     const aces = [];
     let eagles = 0;
@@ -4689,11 +4702,19 @@ function TournamentIngestionSection({
       bCount: bCounted.length,
       bTotal,
       bToPar: bTotal - bPar,
+      cCount: cCounted.length,
+      cTotal,
+      cToPar: cTotal - cPar,
       aces,
       eagles,
       birdies
     };
   }, [stagedRows]);
+
+  const hasStagedCSquad = useMemo(
+    () => Boolean(cTeamPlace) || stagedRows.some((r) => r.squad === 'C'),
+    [cTeamPlace, stagedRows]
+  );
 
   const clippdIdMatch = String(clippdUrl || '').match(/tournaments\/(\d+)/i);
 
@@ -4790,6 +4811,21 @@ function TournamentIngestionSection({
                 className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
               />
             </div>
+
+            {hasStagedCSquad && (
+              <div>
+                <label className="block text-xs font-bold text-cyan-800 mb-1">
+                  C-Team Finish
+                </label>
+                <input
+                  type="text"
+                  value={cTeamPlace}
+                  onChange={(e) => setCTeamPlace(e.target.value)}
+                  placeholder="e.g., 12th"
+                  className="w-full rounded-md border border-cyan-300 bg-cyan-50/40 px-2.5 py-1.5 text-sm"
+                />
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -5070,6 +5106,16 @@ function TournamentIngestionSection({
                   </span>
                 </div>
               )}
+              {stagingSummary.cCount > 0 && (
+                <div>
+                  <span className="text-cyan-300 font-bold uppercase block text-[10px]">
+                    Gettysburg [C] (Count {Math.min(stagingSummary.cCount, 4)}/5)
+                  </span>
+                  <span className="text-base font-black">
+                    {stagingSummary.cTotal} ({formatToPar(stagingSummary.cToPar)})
+                  </span>
+                </div>
+              )}
               {(stagingSummary.eagles > 0 || stagingSummary.birdies > 0) && (
                 <div className="text-emerald-200 font-semibold">
                   Hole Stats: <strong>{stagingSummary.eagles}</strong> Eagles &bull;{' '}
@@ -5209,11 +5255,14 @@ function TournamentIngestionSection({
                                 ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
                                 : row.squad === 'B'
                                 ? 'bg-amber-50 border-amber-300 text-amber-950'
+                                : row.squad === 'C'
+                                ? 'bg-cyan-50 border-cyan-300 text-cyan-950'
                                 : 'bg-slate-100 border-slate-300 text-slate-700'
                             }`}
                           >
                             <option value="A">A-Team</option>
                             <option value="B">B-Team</option>
+                            <option value="C">C-Team</option>
                             <option value="IND">Ind.</option>
                           </select>
                         </td>
@@ -5541,6 +5590,7 @@ function TournamentIngestionSection({
                   tournamentUpdates: {
                     teamPlace: teamPlace.trim(),
                     bTeamPlace: bTeamPlace.trim(),
+                    cTeamPlace: cTeamPlace.trim(),
                     totalTeams: Number(totalTeams) || 0
                   },
                   stagedRounds: stagedRows,
@@ -5953,7 +6003,7 @@ function EventScorecardsSection({
           });
 
           // Apply Squad Filter & Active Sort
-          const squadRank = { A: 1, B: 2, IND: 3 };
+          const squadRank = { A: 1, B: 2, C: 3, IND: 4 };
           const rows = allRows
             .filter((row) => (squadFilter === 'ALL' ? true : row.squad === squadFilter))
             .sort((a, b) => {
@@ -5981,7 +6031,7 @@ function EventScorecardsSection({
               return a.total - b.total;
             });
 
-          // Build rich Team Round-by-Round Summary (Counted 4-of-5 + Dropped score) for Squad A and Squad B
+          // Build rich Team Round-by-Round Summary (Counted 4-of-5 + Dropped score) for Squad A, B, and C
           const buildSquadSummary = (squadCode) => {
             const squadEntries = Object.values(byEntry).filter((e) => e.squad === squadCode);
             if (squadEntries.length === 0) return null;
@@ -6022,9 +6072,15 @@ function EventScorecardsSection({
 
             const totalStrokes = perRound.reduce((s, r) => s + r.strokes, 0);
             const totalPar = perRound.reduce((s, r) => s + r.par, 0);
+            const place =
+              squadCode === 'A'
+                ? t.teamPlace
+                : squadCode === 'B'
+                ? t.bTeamPlace
+                : t.cTeamPlace;
             return {
               squad: squadCode,
-              place: squadCode === 'A' ? t.teamPlace : t.bTeamPlace,
+              place,
               perRound,
               totalStrokes,
               toPar: totalStrokes - totalPar
@@ -6033,15 +6089,18 @@ function EventScorecardsSection({
 
           const squadASummary = buildSquadSummary('A');
           const squadBSummary = buildSquadSummary('B');
-          const visibleSquadSummaries = [squadASummary, squadBSummary]
+          const squadCSummary = buildSquadSummary('C');
+          const visibleSquadSummaries = [squadASummary, squadBSummary, squadCSummary]
             .filter(Boolean)
             .filter((sq) => squadFilter === 'ALL' || squadFilter === sq.squad);
 
           const hasSquadBInTournament = Object.values(byEntry).some((e) => e.squad === 'B');
+          const hasSquadCInTournament = Object.values(byEntry).some((e) => e.squad === 'C');
           const hasIndInTournament = Object.values(byEntry).some((e) => e.squad === 'IND');
           const totalColSpan = 6 + roundColumns.length;
           const formattedAPlace = formatOrdinalPlace(t.teamPlace);
           const formattedBPlace = formatOrdinalPlace(t.bTeamPlace);
+          const formattedCPlace = formatOrdinalPlace(t.cTeamPlace);
 
           return (
             <div
@@ -6121,6 +6180,18 @@ function EventScorecardsSection({
                     </div>
                   )}
 
+                  {formattedCPlace && (
+                    <div className="bg-cyan-900 text-white border border-cyan-600 px-3 py-1.5 rounded-lg">
+                      <div className="text-[9px] font-black uppercase tracking-wider text-cyan-200">
+                        Gettysburg [C] Standing
+                      </div>
+                      <div className="text-xs font-black">
+                        {formattedCPlace} Place
+                        {t.totalTeams ? ` of ${t.totalTeams}` : ''}
+                      </div>
+                    </div>
+                  )}
+
                   {tRounds.length > 0 && (
                     <button
                       type="button"
@@ -6166,7 +6237,9 @@ function EventScorecardsSection({
                                   className={`text-[11px] font-black uppercase px-2 py-0.5 rounded ${
                                     sq.squad === 'A'
                                       ? 'bg-emerald-900 text-white'
-                                      : 'bg-amber-300 text-emerald-950'
+                                      : sq.squad === 'B'
+                                      ? 'bg-amber-300 text-emerald-950'
+                                      : 'bg-cyan-700 text-white'
                                   }`}
                                 >
                                   Gettysburg [{sq.squad}]
@@ -6228,7 +6301,7 @@ function EventScorecardsSection({
                   )}
 
                   {/* Quick Local Squad Filter Strip when multiple squads exist */}
-                  {(hasSquadBInTournament || hasIndInTournament) && (
+                  {(hasSquadBInTournament || hasSquadCInTournament || hasIndInTournament) && (
                     <div className="px-5 py-2 bg-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <span className="text-slate-500 font-semibold">
                         Showing <strong>{rows.length}</strong> of {allRows.length} entries
@@ -6239,6 +6312,7 @@ function EventScorecardsSection({
                           'ALL',
                           'A',
                           ...(hasSquadBInTournament ? ['B'] : []),
+                          ...(hasSquadCInTournament ? ['C'] : []),
                           ...(hasIndInTournament ? ['IND'] : [])
                         ].map((code) => (
                           <button
@@ -6319,6 +6393,8 @@ function EventScorecardsSection({
                                           ? 'bg-emerald-100 text-emerald-900'
                                           : row.squad === 'B'
                                           ? 'bg-amber-100 text-amber-900'
+                                          : row.squad === 'C'
+                                          ? 'bg-cyan-100 text-cyan-900'
                                           : 'bg-slate-100 text-slate-600'
                                       }`}
                                     >
