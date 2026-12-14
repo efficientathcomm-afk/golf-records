@@ -4672,6 +4672,12 @@ function TournamentIngestionSection({
   const [missingCoursePrompt, setMissingCoursePrompt] = useState(null);
   const [savingMissingCourse, setSavingMissingCourse] = useState(false);
 
+  useEffect(() => {
+    if (seasonComps.length > 0 && !seasonComps.some((t) => t.id === selectedTournamentId)) {
+      setSelectedTournamentId(seasonComps[0].id);
+    }
+  }, [seasonComps, selectedTournamentId]);
+
   const activeTournament = useMemo(() => {
     return (
       seasonComps.find((t) => t.id === selectedTournamentId) ||
@@ -4681,7 +4687,30 @@ function TournamentIngestionSection({
   }, [seasonComps, selectedTournamentId]);
 
   const activeCourse = useMemo(() => {
-    return courses.find((c) => c.id === activeTournament?.courseId) || courses[0] || null;
+    if (!activeTournament) return courses[0] || null;
+
+    // 1. Prefer matching by venue/course name if venue was specified on the schedule
+    const venueRaw = String(activeTournament.venue || '').trim();
+    const byId = courses.find((c) => c.id === activeTournament.courseId) || null;
+
+    if (venueRaw) {
+      const venuePart = venueRaw.split('/')[0].trim();
+      const normVenue = normalizePersonKey(venuePart);
+      if (normVenue) {
+        const byVenue = courses.find((c) => {
+          const normC = normalizePersonKey(c.name);
+          return (
+            normC === normVenue ||
+            normC.includes(normVenue) ||
+            normVenue.includes(normC) ||
+            levenshtein(normC, normVenue) <= 2
+          );
+        });
+        if (byVenue) return byVenue;
+      }
+    }
+
+    return byId || courses[0] || null;
   }, [courses, activeTournament]);
 
   const [holeTemplate, setHoleTemplate] = useState(() =>
@@ -4697,11 +4726,10 @@ function TournamentIngestionSection({
     setBTeamPlace(activeTournament.bTeamPlace || '');
     setCTeamPlace(activeTournament.cTeamPlace || '');
     setTotalTeams(activeTournament.totalTeams ? String(activeTournament.totalTeams) : '');
-    const crs = courses.find((c) => c.id === activeTournament.courseId);
-    const savedHoles = gender === 'M' ? crs?.menHoles : crs?.womenHoles;
-    const defaultPar = gender === 'M' ? crs?.menPar || 72 : crs?.womenPar || 72;
+    const savedHoles = gender === 'M' ? activeCourse?.menHoles : activeCourse?.womenHoles;
+    const defaultPar = gender === 'M' ? activeCourse?.menPar || 72 : activeCourse?.womenPar || 72;
     setHoleTemplate(buildBlank18Holes(savedHoles, defaultPar));
-  }, [activeTournament, courses, gender]);
+  }, [activeTournament, activeCourse, gender]);
 
   const defaultRoundPar = useMemo(() => {
     const sum = holeTemplate.reduce((s, h) => s + (Number(h.par) || 0), 0);
