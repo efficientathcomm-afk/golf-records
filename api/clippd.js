@@ -162,6 +162,7 @@ export default async function handler(req, res) {
     const seenKeys = new Set();
     let teamPlace = '';
     let bTeamPlace = '';
+    let cTeamPlace = '';
     let totalTeams = 0;
 
     // Count exact teams from teamLeaderboard.results (falling back to rendered <tr> rows)
@@ -229,7 +230,9 @@ export default async function handler(req, res) {
         if (pos !== undefined && pos !== null && String(pos).trim() !== '') {
           const posFormatted =
             node.isTied || node.tied ? `T-${pos}` : String(pos);
-          if (tLabel === 'B' || /[\[(]b[\])]/i.test(sName)) {
+          if (tLabel === 'C' || /[\[(]c[\])]/i.test(sName)) {
+            if (!cTeamPlace) cTeamPlace = posFormatted;
+          } else if (tLabel === 'B' || /[\[(]b[\])]/i.test(sName)) {
             if (!bTeamPlace) bTeamPlace = posFormatted;
           } else if (!teamPlace) {
             teamPlace = posFormatted;
@@ -257,6 +260,8 @@ export default async function handler(req, res) {
         let squad = 'A';
         if (pType === 'individual' || pType === 'ind' || /[\[(]ind[\])]/i.test(sName)) {
           squad = 'IND';
+        } else if (tLabel === 'C' || /[\[(]c[\])]/i.test(sName)) {
+          squad = 'C';
         } else if (tLabel === 'B' || /[\[(]b[\])]/i.test(sName)) {
           squad = 'B';
         }
@@ -389,6 +394,7 @@ export default async function handler(req, res) {
       tournamentId: cleanId,
       teamPlace,
       bTeamPlace,
+      cTeamPlace,
       totalTeams,
       holeTemplate,
       entries,
