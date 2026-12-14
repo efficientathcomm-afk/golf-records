@@ -6866,41 +6866,73 @@ function EventScorecardsSection({
                 .replace(/>/g, '&gt;');
             const dateDisplay = formatTournamentDateRange(t.startDate, t.endDate);
             const metaParts = [dateDisplay, headerCourseDisplay];
-            if (formattedAPlace) {
-              metaParts.push(
-                `Gettysburg [A]: ${formattedAPlace}${t.totalTeams ? ` of ${t.totalTeams}` : ''}`
-              );
-            }
-            if (formattedBPlace) {
-              metaParts.push(
-                `Gettysburg [B]: ${formattedBPlace}${t.totalTeams ? ` of ${t.totalTeams}` : ''}`
-              );
-            }
-            if (formattedCPlace) {
-              metaParts.push(
-                `Gettysburg [C]: ${formattedCPlace}${t.totalTeams ? ` of ${t.totalTeams}` : ''}`
-              );
-            }
+            if (t.totalTeams) metaParts.push(`${t.totalTeams} Teams`);
+
+            const standingBadges = [
+              formattedAPlace
+                ? `<span style="display:inline-block;background:#CC4E00;color:#ffffff;font-weight:800;font-size:11px;padding:3px 9px;border-radius:4px;margin-right:6px;">Gettysburg [A]: ${esc(
+                    formattedAPlace
+                  )}${t.totalTeams ? ` of ${t.totalTeams}` : ''}</span>`
+                : '',
+              formattedBPlace
+                ? `<span style="display:inline-block;background:rgba(255,255,255,0.14);color:#ffffff;border:1px solid rgba(255,255,255,0.35);font-weight:700;font-size:11px;padding:3px 9px;border-radius:4px;margin-right:6px;">Gettysburg [B]: ${esc(
+                    formattedBPlace
+                  )}${t.totalTeams ? ` of ${t.totalTeams}` : ''}</span>`
+                : '',
+              formattedCPlace
+                ? `<span style="display:inline-block;background:rgba(255,255,255,0.14);color:#ffffff;border:1px solid rgba(255,255,255,0.35);font-weight:700;font-size:11px;padding:3px 9px;border-radius:4px;">Gettysburg [C]: ${esc(
+                    formattedCPlace
+                  )}${t.totalTeams ? ` of ${t.totalTeams}` : ''}</span>`
+                : ''
+            ]
+              .filter(Boolean)
+              .join('');
 
             const squadBlocks = [squadASummary, squadBSummary, squadCSummary]
               .filter(Boolean)
               .map((sq) => {
                 const sqPlace = formatOrdinalPlace(sq.place);
                 const rdParts = sq.perRound
-                  .map(
-                    (rd) =>
-                      `R${rd.roundNum}: ${rd.strokes} (${formatToPar(rd.toPar)})`
-                  )
-                  .join(' | ');
-                return `<p><strong>Gettysburg [${esc(sq.squad)}]${
-                  sqPlace ? ` (${esc(sqPlace)}${t.totalTeams ? ` of ${t.totalTeams}` : ''})` : ''
-                }:</strong> ${esc(rdParts)} &mdash; <strong>Total: ${sq.totalStrokes} (${formatToPar(
-                  sq.toPar
-                )})</strong></p>`;
+                  .map((rd) => {
+                    const rdCourse = getRoundShortCourseLabel(rd.roundNum);
+                    const rdColor = rd.toPar < 0 ? '#dc2626' : '#0f172a';
+                    return `<span style="display:inline-block;background:#f8fafc;border:1px solid #cbd5e1;border-radius:5px;padding:4px 8px;margin:2px 6px 2px 0;font-size:12px;"><strong>Rd ${
+                      rd.roundNum
+                    }${rdCourse ? ` (${esc(rdCourse)})` : ''}:</strong> <span style="color:${rdColor};font-weight:800;">${
+                      rd.strokes
+                    } (${esc(formatToPar(rd.toPar))})</span></span>`;
+                  })
+                  .join('');
+                const totColor = sq.toPar < 0 ? '#dc2626' : '#043371';
+                return `<div style="background:#ffffff;border:1px solid #e2e8f0;border-left:4px solid ${
+                  sq.squad === 'A' ? '#043371' : '#CC4E00'
+                };border-radius:6px;padding:10px 12px;margin-bottom:8px;">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+    <span style="font-weight:800;font-size:13px;color:#043371;">Gettysburg [${esc(sq.squad)}]${
+                  sqPlace ? ` &mdash; ${esc(sqPlace)} Place` : ''
+                }</span>
+    <span style="font-weight:900;font-size:13px;color:${totColor};">Team Total: ${
+                  sq.totalStrokes
+                } (${esc(formatToPar(sq.toPar))})</span>
+  </div>
+  <div>${rdParts}</div>
+</div>`;
               })
               .join('\n');
 
-            const roundHeaders = roundColumns.map((rn) => `<th>R${rn}</th>`).join('');
+            const roundHeaders = roundColumns
+              .map((rn) => {
+                const colCourse = getRoundShortCourseLabel(rn);
+                return `<th style="padding:8px 10px;text-align:center;font-size:11px;letter-spacing:0.04em;text-transform:uppercase;border-bottom:2px solid #CC4E00;">R${rn}${
+                  colCourse
+                    ? `<div style="font-size:9px;font-weight:600;text-transform:none;color:#cbd5e1;">${esc(
+                        colCourse
+                      )}</div>`
+                    : ''
+                }</th>`;
+              })
+              .join('');
+
             const sortedForExport = [...allRows].sort(
               (a, b) =>
                 (squadRank[a.squad] || 9) - (squadRank[b.squad] || 9) ||
@@ -6908,47 +6940,187 @@ function EventScorecardsSection({
             );
 
             const bodyRows = sortedForExport
-              .map((row) => {
-                const sqLabel = row.squad === 'IND' ? 'Ind.' : row.squad;
+              .map((row, idx) => {
+                const rowBg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+                const sqLabel = row.squad === 'IND' ? 'Ind.' : `Team ${row.squad}`;
+                const sqBadgeStyle =
+                  row.squad === 'A'
+                    ? 'background:#e6eef8;color:#043371;'
+                    : row.squad === 'B'
+                    ? 'background:#fff1e8;color:#CC4E00;'
+                    : 'background:#f1f5f9;color:#475569;';
+
                 const rdCells = roundColumns
                   .map((rn) => {
                     const rdObj = row.roundsByNum[rn];
-                    if (!rdObj) return '<td>-</td>';
-                    const star = row.squad !== 'IND' && !rdObj.counted ? '*' : '';
-                    return `<td>${rdObj.strokes}${star}</td>`;
+                    if (!rdObj) {
+                      return `<td style="padding:8px 10px;text-align:center;color:#94a3b8;border-bottom:1px solid #e2e8f0;">&mdash;</td>`;
+                    }
+                    const diff = rdObj.strokes - rdObj.par;
+                    const isSubPar = diff < 0;
+                    const dropped = row.squad !== 'IND' && !rdObj.counted;
+                    const cellBg = dropped ? '#f1f5f9' : 'transparent';
+                    const scoreColor = isSubPar ? '#dc2626' : '#0f172a';
+                    return `<td style="padding:8px 10px;text-align:center;background:${cellBg};border-bottom:1px solid #e2e8f0;white-space:nowrap;">
+  <strong style="color:${scoreColor};">${rdObj.strokes}</strong>
+  <span style="font-size:11px;color:${isSubPar ? '#dc2626' : '#64748b'};">(${esc(
+                      formatToPar(diff)
+                    )})</span>${
+                      dropped ? '<sup style="color:#64748b;font-weight:700;">*</sup>' : ''
+                    }
+</td>`;
                   })
                   .join('');
-                return `<tr>
-  <td>${esc(row.finishPos || '-')}</td>
-  <td>${esc(row.player?.name || 'Unknown')}</td>
-  <td>${esc(sqLabel)}</td>
+
+                const totSubPar = row.toPar < 0;
+                const totColor = totSubPar ? '#dc2626' : '#0f172a';
+                const toParBadge = totSubPar
+                  ? 'background:#fef2f2;color:#dc2626;font-weight:800;'
+                  : row.toPar === 0
+                  ? 'background:#f1f5f9;color:#1e293b;font-weight:700;'
+                  : 'color:#334155;font-weight:700;';
+
+                const expandableCardHtml =
+                  row.holeCards.length > 0
+                    ? `<details style="margin-top:4px;">
+  <summary style="cursor:pointer;font-size:11px;font-weight:700;color:#043371;list-style:none;">&#9656; View 18-Hole Scorecard (${
+    row.holeCards.length
+  } Rd${row.holeCards.length > 1 ? 's' : ''})</summary>
+  <div style="margin-top:6px;overflow-x:auto;">
+    ${row.holeCards
+      .map((rd) => {
+        const out = rd.holes.slice(0, 9).reduce((s, h) => s + (Number(h.score) || 0), 0);
+        const inn = rd.holes.slice(9, 18).reduce((s, h) => s + (Number(h.score) || 0), 0);
+        const outPar = rd.holes.slice(0, 9).reduce((s, h) => s + (Number(h.par) || 0), 0);
+        const inPar = rd.holes.slice(9, 18).reduce((s, h) => s + (Number(h.par) || 0), 0);
+        const rdDiff = rd.strokes - rd.par;
+        const holeHeaders = [
+          ...rd.holes.slice(0, 9).map((h) => `<th style="padding:3px 5px;text-align:center;">${h.hole}</th>`),
+          `<th style="padding:3px 6px;text-align:center;background:#e2e8f0;">OUT</th>`,
+          ...rd.holes.slice(9, 18).map((h) => `<th style="padding:3px 5px;text-align:center;">${h.hole}</th>`),
+          `<th style="padding:3px 6px;text-align:center;background:#e2e8f0;">IN</th>`,
+          `<th style="padding:3px 6px;text-align:center;background:#043371;color:#ffffff;">TOT</th>`
+        ].join('');
+        const parCells = [
+          ...rd.holes.slice(0, 9).map((h) => `<td style="padding:3px 5px;text-align:center;">${h.par}</td>`),
+          `<td style="padding:3px 6px;text-align:center;font-weight:700;background:#f8fafc;">${outPar}</td>`,
+          ...rd.holes.slice(9, 18).map((h) => `<td style="padding:3px 5px;text-align:center;">${h.par}</td>`),
+          `<td style="padding:3px 6px;text-align:center;font-weight:700;background:#f8fafc;">${inPar}</td>`,
+          `<td style="padding:3px 6px;text-align:center;font-weight:700;background:#e6eef8;">${rd.par}</td>`
+        ].join('');
+        const scoreCells = [
+          ...rd.holes.slice(0, 9).map((h) => {
+            const sc = Number(h.score);
+            const d = sc - Number(h.par);
+            const st =
+              d <= -2
+                ? 'background:#ffedd5;color:#9a3412;font-weight:900;border-radius:999px;'
+                : d === -1
+                ? 'background:#fee2e2;color:#dc2626;font-weight:800;border-radius:999px;'
+                : d >= 1
+                ? 'color:#475569;'
+                : 'font-weight:700;color:#0f172a;';
+            return `<td style="padding:3px 5px;text-align:center;"><span style="display:inline-block;min-width:18px;padding:1px 3px;${st}">${sc || '-'}</span></td>`;
+          }),
+          `<td style="padding:3px 6px;text-align:center;font-weight:800;background:#f8fafc;">${out}</td>`,
+          ...rd.holes.slice(9, 18).map((h) => {
+            const sc = Number(h.score);
+            const d = sc - Number(h.par);
+            const st =
+              d <= -2
+                ? 'background:#ffedd5;color:#9a3412;font-weight:900;border-radius:999px;'
+                : d === -1
+                ? 'background:#fee2e2;color:#dc2626;font-weight:800;border-radius:999px;'
+                : d >= 1
+                ? 'color:#475569;'
+                : 'font-weight:700;color:#0f172a;';
+            return `<td style="padding:3px 5px;text-align:center;"><span style="display:inline-block;min-width:18px;padding:1px 3px;${st}">${sc || '-'}</span></td>`;
+          }),
+          `<td style="padding:3px 6px;text-align:center;font-weight:800;background:#f8fafc;">${inn}</td>`,
+          `<td style="padding:3px 6px;text-align:center;font-weight:900;background:#e6eef8;color:${
+            rdDiff < 0 ? '#dc2626' : '#043371'
+          };">${rd.strokes}</td>`
+        ].join('');
+
+        return `<div style="margin-bottom:6px;border:1px solid #cbd5e1;border-radius:5px;padding:6px;background:#ffffff;">
+  <div style="font-size:11px;font-weight:800;color:#043371;margin-bottom:4px;">Round ${rd.roundNum}: ${out}-${inn}&mdash;<span style="color:${
+          rdDiff < 0 ? '#dc2626' : '#0f172a'
+        };">${rd.strokes} (${esc(formatToPar(rdDiff))})</span></div>
+  <table style="width:100%;border-collapse:collapse;font-size:10px;">
+    <thead><tr style="background:#f1f5f9;color:#475569;"><th style="padding:3px 5px;text-align:left;">Hole</th>${holeHeaders}</tr></thead>
+    <tbody>
+      <tr style="border-bottom:1px solid #e2e8f0;color:#64748b;"><td style="padding:3px 5px;font-weight:700;">Par</td>${parCells}</tr>
+      <tr><td style="padding:3px 5px;font-weight:800;color:#0f172a;">Score</td>${scoreCells}</tr>
+    </tbody>
+  </table>
+</div>`;
+      })
+      .join('')}
+  </div>
+</details>`
+                    : '';
+
+                return `<tr style="background:${rowBg};">
+  <td style="padding:8px 10px;text-align:center;font-weight:700;color:#475569;border-bottom:1px solid #e2e8f0;">${esc(
+    row.finishPos || '-'
+  )}</td>
+  <td style="padding:8px 10px;text-align:left;border-bottom:1px solid #e2e8f0;">
+    <div style="font-weight:800;color:#0f172a;">${esc(row.player?.name || 'Unknown')}</div>
+    ${expandableCardHtml}
+  </td>
+  <td style="padding:8px 10px;text-align:center;border-bottom:1px solid #e2e8f0;">
+    <span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:800;${sqBadgeStyle}">${esc(
+                  sqLabel
+                )}</span>
+  </td>
   ${rdCells}
-  <td><strong>${row.total}</strong></td>
-  <td>${esc(formatToPar(row.toPar))}</td>
+  <td style="padding:8px 10px;text-align:center;font-weight:900;color:${totColor};border-bottom:1px solid #e2e8f0;">${
+                  row.total
+                }</td>
+  <td style="padding:8px 10px;text-align:center;border-bottom:1px solid #e2e8f0;">
+    <span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:11px;${toParBadge}">${esc(
+                  formatToPar(row.toPar)
+                )}</span>
+  </td>
 </tr>`;
               })
               .join('\n');
 
-            return `<div class="sidearm-golf-boxscore">
-<h3>${esc(t.name)}</h3>
-<p><em>${esc(metaParts.join(' • '))}</em></p>
-${squadBlocks}
-<table>
-<thead>
-<tr>
-  <th>Pos.</th>
-  <th>Golfer</th>
-  <th>Squad</th>
-  ${roundHeaders}
-  <th>Total</th>
-  <th>vs. Par</th>
-</tr>
-</thead>
-<tbody>
-${bodyRows}
-</tbody>
-</table>
-<p><small>* Dropped score (Count 4-of-5 team format)</small></p>
+            return `<div class="sidearm-golf-boxscore" style="font-family:Inter,system-ui,-apple-system,sans-serif;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;background:#ffffff;margin:16px 0;color:#0f172a;">
+  <div style="background:#043371;color:#ffffff;padding:14px 18px;border-bottom:3px solid #CC4E00;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+    <div>
+      <h3 style="margin:0;font-size:17px;font-weight:800;letter-spacing:-0.01em;color:#ffffff;">${esc(
+        t.name
+      )}</h3>
+      <div style="margin-top:4px;font-size:12px;color:#dbeafe;">${esc(
+        metaParts.join(' • ')
+      )}</div>
+    </div>
+    ${standingBadges ? `<div>${standingBadges}</div>` : ''}
+  </div>
+  <div style="padding:12px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0;">
+    ${squadBlocks}
+  </div>
+  <div style="overflow-x:auto;">
+    <table style="width:100%;border-collapse:collapse;font-size:12px;">
+      <thead>
+        <tr style="background:#043371;color:#ffffff;">
+          <th style="padding:8px 10px;text-align:center;font-size:11px;letter-spacing:0.04em;text-transform:uppercase;border-bottom:2px solid #CC4E00;">Pos.</th>
+          <th style="padding:8px 10px;text-align:left;font-size:11px;letter-spacing:0.04em;text-transform:uppercase;border-bottom:2px solid #CC4E00;">Golfer</th>
+          <th style="padding:8px 10px;text-align:center;font-size:11px;letter-spacing:0.04em;text-transform:uppercase;border-bottom:2px solid #CC4E00;">Squad</th>
+          ${roundHeaders}
+          <th style="padding:8px 10px;text-align:center;font-size:11px;letter-spacing:0.04em;text-transform:uppercase;border-bottom:2px solid #CC4E00;">Total</th>
+          <th style="padding:8px 10px;text-align:center;font-size:11px;letter-spacing:0.04em;text-transform:uppercase;border-bottom:2px solid #CC4E00;">vs. Par</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${bodyRows}
+      </tbody>
+    </table>
+  </div>
+  <div style="padding:8px 16px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">
+    * Dropped score (Count 4-of-5 team format) &bull; Sub-par scores shown in red
+  </div>
 </div>`;
           };
 
