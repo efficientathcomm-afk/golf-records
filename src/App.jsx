@@ -424,12 +424,10 @@ function normalizeScheduleDate(rawDate, seasonId) {
   return s;
 }
 
-// Parses single dates ('9/12/2026') or multi-day ranges ('9/12-13/2026', '9/12/2026 - 9/13/2026', '9/30-10/1/2026')
 function parseScheduleDateSpan(rawDateStr, seasonId) {
   const clean = String(rawDateStr || '').trim();
   if (!clean) return { startDate: '', endDate: '' };
 
-  // Pattern 1: M/D-D/YYYY or M/D-D (same month span)
   const sameMonthMatch = clean.match(/^(\d{1,2})\/(\d{1,2})\s*[-–]\s*(\d{1,2})(?:\/(\d{2,4}))?$/);
   if (sameMonthMatch) {
     const m = sameMonthMatch[1];
@@ -441,7 +439,6 @@ function parseScheduleDateSpan(rawDateStr, seasonId) {
     return { startDate, endDate: endDate || startDate };
   }
 
-  // Pattern 2: M1/D1-M2/D2/YYYY or M1/D1/YYYY - M2/D2/YYYY (cross-month or full-date range)
   const crossMatch = clean.match(
     /^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s*[-–]\s*(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)$/
   );
@@ -554,19 +551,6 @@ function compareEventsChronological(a, b) {
   return String(a?.name || '').localeCompare(String(b?.name || ''));
 }
 
-function compareRoundsChronological(a, b, tournMap = {}) {
-  const trnA = tournMap[a?.tournamentId] || {};
-  const trnB = tournMap[b?.tournamentId] || {};
-  const dateA = a?.roundDate || trnA.startDate || '9999-99-99';
-  const dateB = b?.roundDate || trnB.startDate || '9999-99-99';
-  const dateCmp = String(dateA).localeCompare(String(dateB));
-  if (dateCmp !== 0) return dateCmp;
-  const evOrderA = trnA.eventOrder != null ? Number(trnA.eventOrder) : 999;
-  const evOrderB = trnB.eventOrder != null ? Number(trnB.eventOrder) : 999;
-  if (evOrderA !== evOrderB) return evOrderA - evOrderB;
-  return (Number(a?.roundNum) || 1) - (Number(b?.roundNum) || 1);
-}
-
 // ============================================================================
 // 3. MAIN APPLICATION SHELL
 // ============================================================================
@@ -578,7 +562,7 @@ export default function App() {
   const [selectedSeason, setSelectedSeason] = useState('2026-27');
   const [termFilter, setTermFilter] = useState('ALL'); // 'ALL' | 'FALL' | 'SPRING'
 
-  // --- CLOUD SYNC & UI FEEDBACK STATE (Never falsely 'synced' before verified read) ---
+  // --- CLOUD SYNC & UI FEEDBACK STATE ---
   const [cloudStatus, setCloudStatus] = useState(db ? 'syncing' : 'error');
   const [cloudDetail, setCloudDetail] = useState(
     db
@@ -611,7 +595,7 @@ export default function App() {
     }
   ]);
 
-  // --- REAL FIRESTORE SYNC HANDLER (On mount & manual refresh) ---
+  // --- REAL FIRESTORE SYNC HANDLER ---
   const syncFromFirestore = async (isManual = false) => {
     if (!db) {
       setLoading(false);
@@ -705,7 +689,6 @@ export default function App() {
     syncFromFirestore(false);
   }, []);
 
-  // Helper to persist a document to Firestore safely without blocking local UI
   const persistDocToFirestore = async (collectionName, docId, payload, entityLabel) => {
     if (!db) {
       setCloudStatus('error');
@@ -1293,11 +1276,18 @@ export default function App() {
   };
 
   const handleSaveCourse = async (courseObj) => {
-    if (!courseObj.name.trim()) return;
-    const existsInState = Boolean(
-      courseObj.id && courses.some((c) => c.id === courseObj.id)
-    );
-    const courseId = courseObj.id || `crs-${Date.now()}`;
+    if (!courseObj.name.trim()) return null;
+    const cleanName = courseObj.name.trim();
+    const normNewName = normalizePersonKey(cleanName);
+
+    // Prevent duplicate courses by matching either explicit ID or identical normalized name
+    const existingById = courseObj.id ? courses.find((c) => c.id === courseObj.id) : null;
+    const existingByName = !existingById
+      ? courses.find((c) => normalizePersonKey(c.name) === normNewName)
+      : null;
+    const existingCourse = existingById || existingByName || null;
+    const existsInState = Boolean(existingCourse);
+    const courseId = existingCourse?.id || courseObj.id || `crs-${Date.now()}`;
 
     const cleanHoles = (holesArr) => {
       if (!Array.isArray(holesArr) || holesArr.length !== 18) return [];
@@ -1318,31 +1308,32 @@ export default function App() {
     const computedMenPar =
       menHolesClean.length === 18
         ? menHolesClean.reduce((s, h) => s + h.par, 0)
-        : Number(courseObj.menPar) || 72;
+        : Number(courseObj.menPar) || existingCourse?.menPar || 72;
     const computedMenYds =
       menHolesClean.length === 18 && menHolesClean.some((h) => h.yards > 0)
         ? menHolesClean.reduce((s, h) => s + h.yards, 0)
-        : Number(courseObj.menYardage) || 0;
+        : Number(courseObj.menYardage) || existingCourse?.menYardage || 0;
 
     const computedWomenPar =
       womenHolesClean.length === 18
         ? womenHolesClean.reduce((s, h) => s + h.par, 0)
-        : Number(courseObj.womenPar) || 72;
+        : Number(courseObj.womenPar) || existingCourse?.womenPar || 72;
     const computedWomenYds =
       womenHolesClean.length === 18 && womenHolesClean.some((h) => h.yards > 0)
         ? womenHolesClean.reduce((s, h) => s + h.yards, 0)
-        : Number(courseObj.womenYardage) || 0;
+        : Number(courseObj.womenYardage) || existingCourse?.womenYardage || 0;
 
     const savedEntry = {
       id: courseId,
-      name: courseObj.name.trim(),
-      city: courseObj.city.trim(),
+      name: cleanName,
+      city: (courseObj.city || existingCourse?.city || '').trim(),
       menPar: computedMenPar,
       menYardage: computedMenYds,
       womenPar: computedWomenPar,
       womenYardage: computedWomenYds,
-      menHoles: menHolesClean,
-      womenHoles: womenHolesClean
+      menHoles: menHolesClean.length === 18 ? menHolesClean : existingCourse?.menHoles || [],
+      womenHoles:
+        womenHolesClean.length === 18 ? womenHolesClean : existingCourse?.womenHoles || []
     };
 
     setCourses((prev) =>
@@ -1354,8 +1345,25 @@ export default function App() {
       GOLF_COLLECTIONS.courses,
       savedEntry.id,
       savedEntry,
-      `${isEdit ? 'Updated' : 'Saved'} course ${savedEntry.name}`
+      `${existsInState ? 'Updated' : 'Saved'} course ${savedEntry.name}`
     );
+    return savedEntry;
+  };
+
+  const handleDeleteCourse = async (courseId) => {
+    if (!courseId) return;
+    setCourses((prev) => prev.filter((c) => c.id !== courseId));
+    if (db) {
+      try {
+        await ensureSignedIn();
+        await withTimeout(deleteDoc(doc(db, GOLF_COLLECTIONS.courses, courseId)), 7000);
+        setCloudStatus('synced');
+      } catch (err) {
+        setCloudStatus('error');
+        setCloudDetail(formatCloudError(err));
+      }
+    }
+    setStatusBanner('Course removed from registry.');
   };
 
   // Batch commit ingested rounds + optional course tee-set hole layout + tournament metadata
@@ -1368,14 +1376,12 @@ export default function App() {
     const targetTrn = tournaments.find((t) => t.id === tournamentId);
     if (!targetTrn) return;
 
-    // 1. Update tournament metadata (teamPlace, bTeamPlace, totalTeams, etc.)
     const updatedTrn = {
       ...targetTrn,
       ...(tournamentUpdates || {})
     };
     setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updatedTrn : t)));
 
-    // 2. Optionally learn/update 18-hole par & yardage layout on the host course
     let updatedCourse = null;
     if (
       courseHoleTemplate &&
@@ -1407,7 +1413,6 @@ export default function App() {
       }
     }
 
-    // 3. Auto-create any brand-new golfers encountered during ingest so career IDs stay linked
     const nextRoster = [...roster];
     const newRosterDocs = [];
     const resolvedPlayerIdMap = {};
@@ -1415,7 +1420,6 @@ export default function App() {
     for (const row of stagedRounds) {
       if (row.playerId) {
         resolvedPlayerIdMap[row.tempKey] = row.playerId;
-        // Ensure golfer is tagged with this season
         const rIdx = nextRoster.findIndex((p) => p.id === row.playerId);
         if (rIdx >= 0 && !(nextRoster[rIdx].seasons || []).includes(updatedTrn.season)) {
           const updatedGolfer = {
@@ -1464,7 +1468,6 @@ export default function App() {
       setRoster(nextRoster);
     }
 
-    // 4. Build round documents (replacing any existing rounds for the same tournament + roundNum + playerId)
     const builtRounds = [];
     const seenStagedRoundKeys = new Set();
     const targetRoundNums = new Set();
@@ -1473,7 +1476,7 @@ export default function App() {
       const pid = resolvedPlayerIdMap[row.tempKey];
       if (!pid) return;
       const rNum = Number(row.roundNum) || 1;
-      const squad = row.squad || 'A'; // 'A' | 'B' | 'IND'
+      const squad = row.squad || 'A';
       const role = squad === 'IND' ? 'ind' : 'team';
       const dedupeKey = `${tournamentId}__${rNum}__${pid}__${squad}`;
       if (seenStagedRoundKeys.has(dedupeKey)) return;
@@ -1561,40 +1564,6 @@ export default function App() {
     );
   };
 
-  const handleAddSingleRound = async (roundObj) => {
-    const trn = tournaments.find((t) => t.id === roundObj.tournamentId);
-    const crs = courses.find((c) => c.id === trn?.courseId);
-    const defaultPar = crs ? (gender === 'M' ? crs.menPar : crs.womenPar) : 72;
-    const rNum = Number(roundObj.roundNum) || 1;
-    const inferredRoundDate =
-      roundObj.roundDate ||
-      (rNum > 1 && trn?.endDate ? trn.endDate : trn?.startDate || '');
-
-    const entry = {
-      id: `rd-${gender.toLowerCase()}-${Date.now()}`,
-      gender,
-      season: trn?.season || selectedSeason,
-      term: trn?.term || 'FALL',
-      tournamentId: roundObj.tournamentId,
-      playerId: roundObj.playerId,
-      roundNum: rNum,
-      roundDate: inferredRoundDate,
-      strokes: Number(roundObj.strokes),
-      par: Number(roundObj.par) || defaultPar,
-      role: roundObj.role || 'team',
-      counted: roundObj.role !== 'ind' ? Boolean(roundObj.counted) : false,
-      status: 'OK'
-    };
-    setRounds((prev) => [...prev, entry]);
-    await persistDocToFirestore(
-      GOLF_COLLECTIONS.rounds,
-      entry.id,
-      entry,
-      `Logged Round ${entry.roundNum} (${entry.strokes})`
-    );
-  };
-
-  // Delete a single committed round document from state and Firestore
   const handleDeleteSingleRound = async (roundId) => {
     if (!roundId) return;
     setRounds((prev) => prev.filter((r) => r.id !== roundId));
@@ -1612,7 +1581,6 @@ export default function App() {
     setStatusBanner('Deleted round result.');
   };
 
-  // Delete all committed rounds belonging to a tournament (e.g., if committed to the wrong event)
   const handleDeleteTournamentRounds = async (tournamentId, tournamentName = '') => {
     if (!tournamentId) return;
     const matchingIds = rounds
@@ -1773,7 +1741,7 @@ export default function App() {
               )}
             </div>
 
-            {/* Cloud Sync Status Button (Only 'synced' after confirmed Firestore read/write) */}
+            {/* Cloud Sync Status Button */}
             <button
               type="button"
               onClick={() => syncFromFirestore(true)}
@@ -1994,6 +1962,7 @@ export default function App() {
             onMergeSeries={mergeCanonicalSeries}
             onDeleteComp={deleteCompetitionItem}
             onSaveCourse={handleSaveCourse}
+            onDeleteCourse={handleDeleteCourse}
             onSaveSeason={persistSeasonItem}
             onNotify={setStatusBanner}
           />
@@ -2316,13 +2285,13 @@ function MasterDataSection({
   onMergeSeries,
   onDeleteComp,
   onSaveCourse,
+  onDeleteCourse,
   onSaveSeason,
   onNotify
 }) {
   const [name, setName] = useState('');
-  // Course form state (supports creating, clicking to edit, and 18-hole par/yardage layouts)
   const [editingCourseId, setEditingCourseId] = useState('');
-  const [courseTeeTab, setCourseTeeTab] = useState(gender); // 'M' | 'W'
+  const [courseTeeTab, setCourseTeeTab] = useState(gender);
   const [expandedCourseId, setExpandedCourseId] = useState('');
   const [newCourse, setNewCourse] = useState({
     name: '',
@@ -2390,7 +2359,6 @@ function MasterDataSection({
     });
   };
 
-  // Precompute committed team finishes & counted 4-of-5 team scores per tournament for Master Schedule
   const tournamentScheduleResults = useMemo(() => {
     const map = {};
     seasonComps.forEach((t) => {
@@ -3683,7 +3651,7 @@ function MasterDataSection({
       )}
 
       {/* ================================================================= */}
-      {/* COURSES SUB-SECTION (WITH EDITING & 18-HOLE TEE-SET LAYOUTS)       */}
+      {/* COURSES SUB-SECTION (WITH EDITING, DELETE & 18-HOLE LAYOUTS)      */}
       {/* ================================================================= */}
       {masterSection === 'courses' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -3928,7 +3896,7 @@ function MasterDataSection({
                     <th className="py-2 px-3 text-left">Location</th>
                     <th className="py-2 px-3 text-center">Men&apos;s Par / Yds</th>
                     <th className="py-2 px-3 text-center">Women&apos;s Par / Yds</th>
-                    <th className="py-2 px-2 text-right">18H Card</th>
+                    <th className="py-2 px-2 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -3970,22 +3938,33 @@ function MasterDataSection({
                             Par {c.womenPar} {c.womenYardage ? `• ${c.womenYardage} yds` : ''}
                           </td>
                           <td
-                            className="py-2.5 px-2 text-right"
+                            className="py-2.5 px-2 text-right whitespace-nowrap"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            {hasMenHoles || hasWomenHoles ? (
+                            <div className="inline-flex items-center gap-2">
+                              {(hasMenHoles || hasWomenHoles) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedCourseId(isCardOpen ? '' : c.id)
+                                  }
+                                  className="text-[11px] font-bold text-emerald-900 hover:underline cursor-pointer"
+                                >
+                                  {isCardOpen ? 'Hide' : 'View 18H'}
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setExpandedCourseId(isCardOpen ? '' : c.id)
-                                }
-                                className="text-[11px] font-bold text-emerald-900 hover:underline cursor-pointer"
+                                onClick={() => {
+                                  if (editingCourseId === c.id) resetCourseForm();
+                                  onDeleteCourse?.(c.id);
+                                }}
+                                title="Delete course"
+                                className="inline-flex items-center text-rose-700 hover:text-rose-900 p-1 rounded hover:bg-rose-50 cursor-pointer"
                               >
-                                {isCardOpen ? 'Hide' : 'View 18H'}
+                                {renderLucideIcon(Trash2, 'h-3.5 w-3.5')}
                               </button>
-                            ) : (
-                              <span className="text-slate-400">—</span>
-                            )}
+                            </div>
                           </td>
                         </tr>
 
@@ -4691,6 +4670,7 @@ function TournamentIngestionSection({
   const [showHoleTemplateEditor, setShowHoleTemplateEditor] = useState(false);
   const [saveHolesToCourse, setSaveHolesToCourse] = useState(true);
   const [missingCoursePrompt, setMissingCoursePrompt] = useState(null);
+  const [savingMissingCourse, setSavingMissingCourse] = useState(false);
 
   const activeTournament = useMemo(() => {
     return (
@@ -4729,7 +4709,7 @@ function TournamentIngestionSection({
     return gender === 'M' ? activeCourse?.menPar || 72 : activeCourse?.womenPar || 72;
   }, [holeTemplate, activeCourse, gender]);
 
-  // --- DIRECT CLIPPD URL FETCHER (Calls Vercel /api/clippd serverless endpoint) ---
+  // --- DIRECT CLIPPD URL FETCHER ---
   async function handleFetchFromClippdUrl() {
     const match = String(clippdUrl || '').match(/tournaments\/(\d+)/i);
     if (!match) {
@@ -4784,7 +4764,6 @@ function TournamentIngestionSection({
         setHoleTemplate(activeTemplateForCourse);
       }
 
-      // Check if Clippd's course exists in Course & Tee Registry; if missing, prompt for confirmation
       const pulledCourseName = String(payload.courseName || '').trim();
       if (pulledCourseName) {
         const normPulled = normalizePersonKey(pulledCourseName);
@@ -4873,14 +4852,11 @@ function TournamentIngestionSection({
     let detectedYardsRow = null;
     const extracted = [];
 
-    // Helper to extract 18 hole numbers from a token list (handles 1..9 OUT 10..18 IN RD)
     const extract18ScoresFromTokens = (tokens) => {
       const nums = tokens
         .map((t) => Number(String(t).replace(/[^0-9]/g, '')))
         .filter((n) => n >= 1 && n <= 15);
-      // Case A: Exactly 18 hole scores
       if (nums.length === 18) return nums;
-      // Case B: 20 numbers -> [1..9, OUT, 10..18, IN]
       if (nums.length >= 20) {
         const front9 = nums.slice(0, 9);
         const back9 = nums.slice(10, 19);
@@ -4894,7 +4870,6 @@ function TournamentIngestionSection({
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
 
-      // Detect Gettysburg squad context headers
       if (/gettysburg\s*[\[(]?\s*c\s*[\])]?/i.test(line)) {
         currentSquad = 'C';
       } else if (/gettysburg\s*[\[(]?\s*b\s*[\])]?/i.test(line) || /gettysburg\s*-\s*blue/i.test(line)) {
@@ -4909,7 +4884,6 @@ function TournamentIngestionSection({
         ? line.split('\t').map((c) => c.trim())
         : line.split(/\s{2,}/).map((c) => c.trim());
 
-      // Detect Yardage row from Clippd expanded scorecard
       if (/^(yards|yardage|yds)\b/i.test(cols[0] || '')) {
         const yNums = cols
           .slice(1)
@@ -4920,7 +4894,6 @@ function TournamentIngestionSection({
         continue;
       }
 
-      // Detect Par row from Clippd expanded scorecard
       if (/^par\b/i.test(cols[0] || '')) {
         const pNums = cols
           .slice(1)
@@ -4931,12 +4904,10 @@ function TournamentIngestionSection({
         continue;
       }
 
-      // Skip table header lines
       if (/^(#|pos|rank|player|golfer|hole|1\s+2\s+3)/i.test(cols[0] || '')) {
         continue;
       }
 
-      // Check if line contains a Gettysburg player (or if pasted directly from Gettysburg team card)
       const isGettysburgLine = /gettysburg/i.test(line);
       const hasOtherSchool =
         !isGettysburgLine &&
@@ -4945,7 +4916,6 @@ function TournamentIngestionSection({
         );
       if (hasOtherSchool) continue;
 
-      // Try 1: Expanded Hole-by-Hole Row (Name followed by 18 hole scores + OUT/IN/RD)
       const holeScores = extract18ScoresFromTokens(cols.slice(1));
       if (holeScores && cols[0] && /[a-zA-Z]{2,}/.test(cols[0])) {
         let rawName = cols[0]
@@ -4986,9 +4956,6 @@ function TournamentIngestionSection({
         continue;
       }
 
-      // Try 2: Clippd Player Leaderboard / Summary Row
-      // Example: "T2\t1\tGettysburg [A]\tAndrew Ekstrom\tGettysburg\t-6\tF\t-3\t-3\t31.49"
-      // Or summary: "Andrew Ekstrom\t69\t69\t138"
       if (isGettysburgLine || cols.length >= 3) {
         let rowSquad = currentSquad;
         if (/gettysburg\s*[\[(]c[\])]/i.test(line)) rowSquad = 'C';
@@ -4998,7 +4965,6 @@ function TournamentIngestionSection({
 
         const posToken = /^(T?\d+|\d+(st|nd|rd|th))$/i.test(cols[0]) ? cols[0] : '';
 
-        // Find the column that looks like a person's name (not a school name, rank, or score)
         const nameCol = cols.find(
           (c) =>
             /[a-zA-Z]{2,}\s+[a-zA-Z]{2,}/.test(c) &&
@@ -5010,14 +4976,12 @@ function TournamentIngestionSection({
           const cleanPlayerName = nameCol.replace(/\((ind|i)\)/gi, '').trim();
           const identity = resolveAthleteIdentity(cleanPlayerName, genderRoster);
 
-          // Look for gross round scores (58..125) OR par-relative scores (-12..+45)
           const numericCols = cols.filter((c) => /^[+-]?\d+$/.test(c) || c === 'E');
           const grossScores = numericCols
             .map((c) => Number(c))
             .filter((n) => !Number.isNaN(n) && n >= 58 && n <= 125);
 
           if (grossScores.length > 0) {
-            // If multiple gross scores exist (e.g., R1=69, R2=69, Total=138), drop the sum total
             const roundScores =
               grossScores.length >= 3 &&
               grossScores[grossScores.length - 1] ===
@@ -5042,9 +5006,7 @@ function TournamentIngestionSection({
               });
             });
           } else {
-            // Par-relative scores from Clippd Player Leaderboard (e.g., Total -6, RD1 -3, RD2 -3)
             const parRelTokens = cols.filter((c) => /^[+-]\d+$/.test(c) || c === 'E');
-            // Clippd format: [Total +/-, RD1 +/-, RD2 +/-, (RD3 +/-)]
             const perRoundRel =
               parRelTokens.length >= 2 ? parRelTokens.slice(1) : parRelTokens;
             perRoundRel.forEach((tok, rIdx) => {
@@ -5142,7 +5104,6 @@ function TournamentIngestionSection({
     setStagedRows(recalculateCount4Of5(nextRows));
   }
 
-  // Live Squad Team Totals & Hole-in-One Detector in Staging
   const stagingSummary = useMemo(() => {
     const aCounted = stagedRows.filter((r) => r.squad === 'A' && r.counted && r.status === 'OK');
     const bCounted = stagedRows.filter((r) => r.squad === 'B' && r.counted && r.status === 'OK');
@@ -5334,8 +5295,10 @@ function TournamentIngestionSection({
                   <p className="text-xs text-slate-700 mt-0.5">
                     <strong>{missingCoursePrompt.name}</strong> is not yet in your Course &amp; Tee
                     Registry. Confirm details below to add this course (with its{' '}
-                    {missingCoursePrompt.holes?.length === 18 ? '18-hole par & yardage layout' : 'par/yardage'})
-                    and link it to <strong>{activeTournament.name}</strong>.
+                    {missingCoursePrompt.holes?.length === 18
+                      ? '18-hole par & yardage layout'
+                      : 'par/yardage'}
+                    ) and link it to <strong>{activeTournament.name}</strong>.
                   </p>
                 </div>
                 <button
@@ -5409,43 +5372,50 @@ function TournamentIngestionSection({
               <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
+                  disabled={savingMissingCourse}
                   onClick={() => setMissingCoursePrompt(null)}
-                  className="px-3 py-1.5 rounded-md text-xs font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  className="px-3 py-1.5 rounded-md text-xs font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
                 >
                   Skip / Keep Existing Course
                 </button>
                 <button
                   type="button"
+                  disabled={savingMissingCourse}
                   onClick={async () => {
-                    if (!missingCoursePrompt.name.trim()) return;
-                    const newCourseId = `crs-${Date.now()}`;
-                    const cleanHoles =
-                      Array.isArray(missingCoursePrompt.holes) &&
-                      missingCoursePrompt.holes.length === 18
-                        ? missingCoursePrompt.holes
-                        : [];
-                    await onSaveCourse?.({
-                      id: newCourseId,
-                      name: missingCoursePrompt.name.trim(),
-                      city: missingCoursePrompt.city.trim(),
-                      menPar: gender === 'M' ? Number(missingCoursePrompt.par) || 72 : 72,
-                      menYardage: gender === 'M' ? Number(missingCoursePrompt.yardage) || 0 : 0,
-                      womenPar: gender === 'W' ? Number(missingCoursePrompt.par) || 72 : 72,
-                      womenYardage: gender === 'W' ? Number(missingCoursePrompt.yardage) || 0 : 0,
-                      menHoles: gender === 'M' ? cleanHoles : [],
-                      womenHoles: gender === 'W' ? cleanHoles : [],
-                      keepBlankHoles: cleanHoles.length === 18
-                    });
-                    await onSaveComp?.({
-                      ...activeTournament,
-                      courseId: newCourseId
-                    });
-                    setMissingCoursePrompt(null);
+                    if (!missingCoursePrompt?.name?.trim() || savingMissingCourse) return;
+                    setSavingMissingCourse(true);
+                    try {
+                      const cleanHoles =
+                        Array.isArray(missingCoursePrompt.holes) &&
+                        missingCoursePrompt.holes.length === 18
+                          ? missingCoursePrompt.holes
+                          : [];
+                      const savedCourse = await onSaveCourse?.({
+                        name: missingCoursePrompt.name.trim(),
+                        city: missingCoursePrompt.city.trim(),
+                        menPar: gender === 'M' ? Number(missingCoursePrompt.par) || 72 : 72,
+                        menYardage: gender === 'M' ? Number(missingCoursePrompt.yardage) || 0 : 0,
+                        womenPar: gender === 'W' ? Number(missingCoursePrompt.par) || 72 : 72,
+                        womenYardage: gender === 'W' ? Number(missingCoursePrompt.yardage) || 0 : 0,
+                        menHoles: gender === 'M' ? cleanHoles : [],
+                        womenHoles: gender === 'W' ? cleanHoles : [],
+                        keepBlankHoles: cleanHoles.length === 18
+                      });
+                      if (savedCourse?.id) {
+                        await onSaveComp?.({
+                          ...activeTournament,
+                          courseId: savedCourse.id
+                        });
+                      }
+                      setMissingCoursePrompt(null);
+                    } finally {
+                      setSavingMissingCourse(false);
+                    }
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md text-xs font-extrabold bg-emerald-900 hover:bg-emerald-800 text-white shadow-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md text-xs font-extrabold bg-emerald-900 hover:bg-emerald-800 disabled:opacity-50 text-white shadow-xs cursor-pointer"
                 >
                   {renderLucideIcon(Check, 'w-3.5 h-3.5 text-amber-400')}
-                  Confirm &amp; Add Course to Registry
+                  {savingMissingCourse ? 'Adding Course...' : 'Confirm & Add Course to Registry'}
                 </button>
               </div>
             </div>
@@ -5488,7 +5458,7 @@ function TournamentIngestionSection({
             </button>
           </div>
 
-          {/* Collapsible 18-Hole Course Par & Yardage Template (Auto-filled from Clippd or editable) */}
+          {/* Collapsible 18-Hole Course Par & Yardage Template */}
           {showHoleTemplateEditor && (
             <div className="bg-slate-50 rounded-lg border border-slate-200 p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -6323,9 +6293,9 @@ function EventScorecardsSection({
   onDeleteTournamentRounds
 }) {
   const [expandedCardKey, setExpandedCardKey] = useState('');
-  const [squadFilter, setSquadFilter] = useState('ALL'); // 'ALL' | 'A' | 'B' | 'IND'
-  const [sortBy, setSortBy] = useState('total'); // 'total' | 'r1' | 'r2' | 'squad' | 'name'
-  const [eventScopeFilter, setEventScopeFilter] = useState('ALL'); // 'ALL' | 'FALL' | 'SPRING' | tournamentId
+  const [squadFilter, setSquadFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState('total');
+  const [eventScopeFilter, setEventScopeFilter] = useState('ALL');
   const [collapsedTournaments, setCollapsedTournaments] = useState({});
 
   const playerMap = useMemo(
@@ -6337,7 +6307,6 @@ function EventScorecardsSection({
     [courses]
   );
 
-  // Filter tournaments by All Season, Fall Only, Spring Only, or a Single Tournament
   const visibleTournaments = useMemo(() => {
     if (eventScopeFilter === 'ALL') return seasonComps;
     if (eventScopeFilter === 'FALL' || eventScopeFilter === 'SPRING') {
@@ -6362,7 +6331,6 @@ function EventScorecardsSection({
     }
   };
 
-  // Traditional golf scorecard symbol badge for hole-by-hole notation
   const renderHoleScoreNotation = (score, par) => {
     const sc = Number(score);
     const p = Number(par);
@@ -6424,7 +6392,6 @@ function EventScorecardsSection({
 
   return (
     <div className="space-y-6">
-      {/* Header + Event Scope, Squad Filter, Sort & Collapse All Controls */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -6448,7 +6415,6 @@ function EventScorecardsSection({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
-          {/* Tournament / Term Scope Selector */}
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-bold uppercase text-slate-500">Event View:</span>
             <select
@@ -6476,7 +6442,6 @@ function EventScorecardsSection({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {/* Squad Filter Pills */}
             <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
               {[
                 { id: 'ALL', label: 'All Entries' },
@@ -6499,7 +6464,6 @@ function EventScorecardsSection({
               ))}
             </div>
 
-            {/* Sort Selector */}
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] font-bold uppercase text-slate-500">Sort:</span>
               <select
@@ -6528,7 +6492,6 @@ function EventScorecardsSection({
           const tRounds = seasonRounds.filter((r) => r.tournamentId === t.id);
           const crs = courseMap[t.courseId];
 
-          // Group rounds by (playerId + squad) and deduplicate any leftover rounds per roundNum
           const byEntry = {};
           tRounds.forEach((r) => {
             const sq = r.squad || (r.role === 'ind' ? 'IND' : 'A');
@@ -6551,7 +6514,6 @@ function EventScorecardsSection({
             }
           });
 
-          // Determine exact round numbers to show for this tournament (1..N, no unused R3/R4 columns)
           const presentRoundNums = Array.from(
             new Set(
               Object.values(byEntry).flatMap((e) =>
@@ -6580,7 +6542,6 @@ function EventScorecardsSection({
             const finishPos =
               sorted.find((r) => String(r.finishPos || '').trim() !== '')?.finishPos || '';
 
-            // Individual hole-scoring distribution across saved 18-hole cards
             let eagles = 0;
             let birdies = 0;
             let pars = 0;
@@ -6607,7 +6568,6 @@ function EventScorecardsSection({
             };
           });
 
-          // Apply Squad Filter & Active Sort
           const squadRank = { A: 1, B: 2, C: 3, IND: 4 };
           const rows = allRows
             .filter((row) => (squadFilter === 'ALL' ? true : row.squad === squadFilter))
@@ -6636,7 +6596,6 @@ function EventScorecardsSection({
               return a.total - b.total;
             });
 
-          // Build rich Team Round-by-Round Summary (Counted 4-of-5 + Dropped score) for Squad A, B, and C
           const buildSquadSummary = (squadCode) => {
             const squadEntries = Object.values(byEntry).filter((e) => e.squad === squadCode);
             if (squadEntries.length === 0) return null;
@@ -6826,7 +6785,6 @@ function EventScorecardsSection({
 
               {!isTournamentCollapsed && (
                 <>
-                  {/* Team Round-by-Round Summary Cards (Enlarged Team Scores & Red Under-Par) */}
                   {visibleSquadSummaries.length > 0 && (
                     <div className="bg-slate-50 border-b border-slate-200 px-5 py-4 grid grid-cols-1 lg:grid-cols-2 gap-3.5">
                       {visibleSquadSummaries.map((sq) => {
@@ -6905,7 +6863,6 @@ function EventScorecardsSection({
                     </div>
                   )}
 
-                  {/* Quick Local Squad Filter Strip when multiple squads exist */}
                   {(hasSquadBInTournament || hasSquadCInTournament || hasIndInTournament) && (
                     <div className="px-5 py-2 bg-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <span className="text-slate-500 font-semibold">
@@ -6937,7 +6894,6 @@ function EventScorecardsSection({
                     </div>
                   )}
 
-                  {/* Individual Leaderboard Table */}
                   <div className="p-4 overflow-x-auto">
                     {rows.length === 0 ? (
                       <p className="text-xs text-slate-500">
@@ -7090,7 +7046,6 @@ function EventScorecardsSection({
                                 {isOpen && (
                                   <tr className="bg-slate-50">
                                     <td colSpan={totalColSpan} className="p-3.5 space-y-3">
-                                      {/* Scorecard Notation Legend */}
                                       <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600 px-1">
                                         <span className="font-bold uppercase tracking-wider text-slate-500">
                                           Hole-by-Hole Scorecard Breakdown
@@ -7423,8 +7378,6 @@ function SeasonCareerCompilerSection({
   );
 }
 
-// ============================================================================
-// 9. PILLAR 5: RECORD BOOK & ALL-TIME LEADERBOARDS
 // ============================================================================
 // 9. PILLAR 5: RECORD BOOK & ALL-TIME LEADERBOARDS (INCLUDING HOLES-IN-ONE)
 // ============================================================================
