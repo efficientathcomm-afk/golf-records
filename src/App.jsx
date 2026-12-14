@@ -1294,7 +1294,9 @@ export default function App() {
 
   const handleSaveCourse = async (courseObj) => {
     if (!courseObj.name.trim()) return;
-    const isEdit = Boolean(courseObj.id);
+    const existsInState = Boolean(
+      courseObj.id && courses.some((c) => c.id === courseObj.id)
+    );
     const courseId = courseObj.id || `crs-${Date.now()}`;
 
     const cleanHoles = (holesArr) => {
@@ -1344,7 +1346,9 @@ export default function App() {
     };
 
     setCourses((prev) =>
-      isEdit ? prev.map((c) => (c.id === courseId ? savedEntry : c)) : [...prev, savedEntry]
+      existsInState
+        ? prev.map((c) => (c.id === courseId ? savedEntry : c))
+        : [...prev, savedEntry]
     );
     await persistDocToFirestore(
       GOLF_COLLECTIONS.courses,
@@ -4810,7 +4814,34 @@ function TournamentIngestionSection({
           });
         } else {
           setMissingCoursePrompt(null);
+          if (activeTournament && activeTournament.courseId !== existingMatchedCourse.id) {
+            await onSaveComp?.({
+              ...activeTournament,
+              courseId: existingMatchedCourse.id
+            });
+          }
         }
+      }
+
+      if (Array.isArray(payload.entries) && payload.entries.length > 0) {
+        const mapped = payload.entries.map((item, idx) => {
+          const identity = resolveAthleteIdentity(item.playerName, genderRoster);
+          return {
+            tempKey: `clippd_${tournamentNum}_${Date.now()}_${idx}`,
+            playerName: identity.athlete?.name || item.playerName,
+            playerId: identity.athlete?.id || '',
+            matchType: identity.matchType,
+            roundNum: Number(item.roundNum) || targetRoundNum,
+            strokes: Number(item.strokes) || defaultRoundPar,
+            par: Number(item.par) || defaultRoundPar,
+            squad: item.squad || 'A',
+            counted: item.squad !== 'IND',
+            finishPos: item.finishPos || '',
+            status: item.status || 'OK',
+            holes: Array.isArray(item.holes) ? item.holes : []
+          };
+        });
+        setStagedRows(recalculateCount4Of5(mapped));
       }
 
       setParseFeedback(
