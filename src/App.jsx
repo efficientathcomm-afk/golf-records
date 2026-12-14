@@ -1231,8 +1231,50 @@ export default function App() {
         setCloudStatus('error');
         setCloudDetail(formatCloudError(err));
       }
-      setStatusBanner(`Merged "${dup.title}" into "${primary.title}".`);
     }
+    setStatusBanner(`Imported & linked ${toSave.length} tournaments to ${selectedSeason}.`);
+  };
+
+  const mergeCanonicalSeries = async (primaryId, duplicateId) => {
+    const primary = eventSeries.find((s) => s.id === primaryId);
+    const dup = eventSeries.find((s) => s.id === duplicateId);
+    if (!primary || !dup || primary.id === dup.id) return;
+
+    const merged = {
+      ...primary,
+      aliases: Array.from(
+        new Set([...(primary.aliases || []), ...(dup.aliases || []), dup.title])
+      )
+    };
+
+    setEventSeries((prev) =>
+      prev.filter((s) => s.id !== dup.id).map((s) => (s.id === primary.id ? merged : s))
+    );
+    setTournaments((prev) =>
+      prev.map((t) =>
+        t.canonicalEventId === dup.id
+          ? { ...t, canonicalEventId: merged.id, canonicalEventTitle: merged.title }
+          : t
+      )
+    );
+
+    if (db) {
+      try {
+        await ensureSignedIn();
+        await withTimeout(
+          Promise.all([
+            setDoc(doc(db, GOLF_COLLECTIONS.eventSeries, merged.id), merged),
+            deleteDoc(doc(db, GOLF_COLLECTIONS.eventSeries, dup.id))
+          ]),
+          8000
+        );
+        setCloudStatus('synced');
+      } catch (err) {
+        setCloudStatus('error');
+        setCloudDetail(formatCloudError(err));
+      }
+    }
+    setStatusBanner(`Merged "${dup.title}" into "${primary.title}".`);
   };
 
   const deleteCompetitionItem = async (id) => {
