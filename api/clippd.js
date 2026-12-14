@@ -103,11 +103,29 @@ export default async function handler(req, res) {
     // 3. Extract Course 18-hole pars & yardages by roundId from playerLeaderboard.courses
     const coursesByRound = {};
     let holeTemplate = [];
+    let detectedCourseName = '';
+    let detectedCourseCity = '';
+
+    const venueMatch = combinedRsc.match(/"venue"\s*:\s*"([^"]+)"/);
+    const cityMatch = combinedRsc.match(/"city"\s*:\s*"([^"]+)"/);
+    const stateMatch = combinedRsc.match(/"state"\s*:\s*"([^"]+)"/);
+    if (cityMatch || stateMatch) {
+      detectedCourseCity = [cityMatch?.[1], stateMatch?.[1]].filter(Boolean).join(', ');
+    } else if (venueMatch) {
+      const vParts = venueMatch[1].split(/\s*-\s*/).map((s) => s.trim()).filter(Boolean);
+      if (vParts.length >= 2) {
+        detectedCourseCity = vParts.slice(1).join(', ');
+      }
+    }
+
     const courseArrayMatch = rscPlayerText.match(/"courses"\s*:\s*(\[[\s\S]*?\])\s*,\s*"eventType"/);
     if (courseArrayMatch) {
       try {
         const parsedCourses = JSON.parse(courseArrayMatch[1]);
         parsedCourses.forEach((c) => {
+          if (!detectedCourseName && c.courseName) {
+            detectedCourseName = String(c.courseName).trim();
+          }
           const rId = Number(c.roundId) || 1;
           const pars = Array.isArray(c.pars) && c.pars.length === 18 ? c.pars.map(Number) : [];
           const yards = Array.isArray(c.yards) && c.yards.length === 18 ? c.yards.map(Number) : [];
@@ -392,6 +410,8 @@ export default async function handler(req, res) {
 
     return res.status(200).json({
       tournamentId: cleanId,
+      courseName: detectedCourseName,
+      courseCity: detectedCourseCity,
       teamPlace,
       bTeamPlace,
       cTeamPlace,
