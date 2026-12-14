@@ -4698,6 +4698,7 @@ function TournamentIngestionSection({
   const [saveHolesToCourse, setSaveHolesToCourse] = useState(true);
   const [missingCoursePrompt, setMissingCoursePrompt] = useState(null);
   const [savingMissingCourse, setSavingMissingCourse] = useState(false);
+  const [pulledRoundCourses, setPulledRoundCourses] = useState([]);
 
   useEffect(() => {
     if (seasonComps.length > 0 && !seasonComps.some((t) => t.id === selectedTournamentId)) {
@@ -4808,36 +4809,80 @@ function TournamentIngestionSection({
         setHoleTemplate(activeTemplateForCourse);
       }
 
+      // Inspect all round courses returned by Clippd (handles 1-course and 2+ course tournaments)
       const pulledCourseName = String(payload.courseName || '').trim();
-      if (pulledCourseName) {
-        const existingMatchedCourse = findMatchingCourse(courses, pulledCourseName);
+      const rawRoundCourses =
+        Array.isArray(payload.roundCourses) && payload.roundCourses.length > 0
+          ? payload.roundCourses
+          : pulledCourseName
+          ? [
+              {
+                roundNum: 1,
+                courseName: pulledCourseName,
+                city: String(payload.courseCity || '').trim(),
+                par: activeTemplateForCourse.reduce((s, h) => s + (Number(h.par) || 4), 0) || 72,
+                yardage: activeTemplateForCourse.reduce((s, h) => s + (Number(h.yards) || 0), 0) || '',
+                holes: activeTemplateForCourse.map((h, i) => ({
+                  hole: i + 1,
+                  par: Number(h.par) || 4,
+                  yards: Number(h.yards) || 0
+                }))
+              }
+            ]
+          : [];
 
-        if (!existingMatchedCourse) {
-          const sumPar = activeTemplateForCourse.reduce((s, h) => s + (Number(h.par) || 4), 0);
-          const sumYds = activeTemplateForCourse.reduce((s, h) => s + (Number(h.yards) || 0), 0);
-          setMissingCoursePrompt({
-            name: pulledCourseName,
-            city: String(payload.courseCity || '').trim(),
-            par: sumPar || 72,
-            yardage: sumYds || '',
-            holes: activeTemplateForCourse.map((h, i) => ({
-              hole: i + 1,
-              par: Number(h.par) || 4,
-              yards: Number(h.yards) || 0
-            }))
-          });
+      setPulledRoundCourses(rawRoundCourses);
+
+      const seenCourseKeys = new Set();
+      const missingList = [];
+      const matchedRoundMap = {};
+
+      rawRoundCourses.forEach((rc) => {
+        const rcName = String(rc.courseName || '').trim();
+        if (!rcName) return;
+        const existingMatch = findMatchingCourse(courses, rcName);
+        if (existingMatch) {
+          matchedRoundMap[rc.roundNum] = existingMatch.id;
         } else {
-          setMissingCoursePrompt(null);
-          if (activeTournament && activeTournament.courseId !== existingMatchedCourse.id) {
-            await onSaveComp?.({
-              ...activeTournament,
-              courseId: existingMatchedCourse.id,
-              teamPlace: payload.teamPlace ? String(payload.teamPlace) : activeTournament.teamPlace || '',
-              bTeamPlace: payload.bTeamPlace ? String(payload.bTeamPlace) : activeTournament.bTeamPlace || '',
-              cTeamPlace: payload.cTeamPlace ? String(payload.cTeamPlace) : activeTournament.cTeamPlace || '',
-              totalTeams: Number(payload.totalTeams) || activeTournament.totalTeams || 0
+          const normKey = normalizeCourseKey(rcName);
+          if (!seenCourseKeys.has(normKey)) {
+            seenCourseKeys.add(normKey);
+            missingList.push({
+              roundNum: rc.roundNum,
+              name: rcName,
+              city: String(rc.city || payload.courseCity || '').trim(),
+              par: Number(rc.par) || 72,
+              yardage: Number(rc.yardage) || '',
+              holes: Array.isArray(rc.holes) && rc.holes.length === 18 ? rc.holes : []
             });
           }
+        }
+      });
+
+      if (missingList.length > 0) {
+        setMissingCoursePrompt({
+          courses: missingList,
+          matchedRoundMap
+        });
+      } else {
+        setMissingCoursePrompt(null);
+        const primaryMatchedId =
+          matchedRoundMap[1] || Object.values(matchedRoundMap)[0] || '';
+        const hasRoundCourses = Object.keys(matchedRoundMap).length > 0;
+        if (
+          activeTournament &&
+          ((primaryMatchedId && activeTournament.courseId !== primaryMatchedId) ||
+            hasRoundCourses)
+        ) {
+          await onSaveComp?.({
+            ...activeTournament,
+            courseId: primaryMatchedId || activeTournament.courseId,
+            ...(hasRoundCourses ? { roundCourses: matchedRoundMap } : {}),
+            teamPlace: payload.teamPlace ? String(payload.teamPlace) : activeTournament.teamPlace || '',
+            bTeamPlace: payload.bTeamPlace ? String(payload.bTeamPlace) : activeTournament.bTeamPlace || '',
+            cTeamPlace: payload.cTeamPlace ? String(payload.cTeamPlace) : activeTournament.cTeamPlace || '',
+            totalTeams: Number(payload.totalTeams) || activeTournament.totalTeams || 0
+          });
         }
       }
 
@@ -5322,147 +5367,205 @@ function TournamentIngestionSection({
       {/* SOURCE INPUT CARD: CLIPPD SMART PASTE + COURSE 18-HOLE TEMPLATE */}
       {activeTournament && (
         <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
-          {/* Missing Course Confirmation Prompt */}
-          {missingCoursePrompt && (
-            <div className="bg-amber-50 border-2 border-amber-400 rounded-xl p-4 space-y-3 shadow-xs">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-900">
-                    {renderLucideIcon(MapPin, 'w-3.5 h-3.5 text-amber-700')}
-                    New Course Detected on Import — Confirmation Required
+          {/* Missing Course(s) Confirmation Prompt */}
+          {missingCoursePrompt &&
+            Array.isArray(missingCoursePrompt.courses) &&
+            missingCoursePrompt.courses.length > 0 && (
+              <div className="bg-amber-50 border-2 border-amber-400 rounded-xl p-4 space-y-3 shadow-xs">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-900">
+                      {renderLucideIcon(MapPin, 'w-3.5 h-3.5 text-amber-700')}
+                      {missingCoursePrompt.courses.length > 1
+                        ? `${missingCoursePrompt.courses.length} New Courses Detected on Import — Confirmation Required`
+                        : 'New Course Detected on Import — Confirmation Required'}
+                    </div>
+                    <p className="text-xs text-slate-700 mt-0.5">
+                      Confirm details below to add{' '}
+                      {missingCoursePrompt.courses.length > 1 ? 'these courses' : 'this course'} to
+                      your Course &amp; Tee Registry and link{' '}
+                      {missingCoursePrompt.courses.length > 1 ? 'each round' : 'it'} to{' '}
+                      <strong>{activeTournament.name}</strong>.
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-700 mt-0.5">
-                    <strong>{missingCoursePrompt.name}</strong> is not yet in your Course &amp; Tee
-                    Registry. Confirm details below to add this course (with its{' '}
-                    {missingCoursePrompt.holes?.length === 18
-                      ? '18-hole par & yardage layout'
-                      : 'par/yardage'}
-                    ) and link it to <strong>{activeTournament.name}</strong>.
-                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setMissingCoursePrompt(null)}
+                    className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                    title="Dismiss"
+                  >
+                    {renderLucideIcon(X, 'w-4 h-4')}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setMissingCoursePrompt(null)}
-                  className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
-                  title="Dismiss"
-                >
-                  {renderLucideIcon(X, 'w-4 h-4')}
-                </button>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Course Name *</label>
-                  <input
-                    type="text"
-                    value={missingCoursePrompt.name}
-                    onChange={(e) =>
-                      setMissingCoursePrompt({ ...missingCoursePrompt, name: e.target.value })
-                    }
-                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-bold"
-                  />
+                <div className="space-y-2.5">
+                  {missingCoursePrompt.courses.map((mc, mcIdx) => (
+                    <div
+                      key={`${mc.roundNum}_${mcIdx}`}
+                      className="bg-white/90 border border-amber-200 rounded-lg p-3 space-y-2"
+                    >
+                      <div className="text-[10px] font-black uppercase tracking-wider text-emerald-900">
+                        Round {mc.roundNum} Course
+                        {mc.holes?.length === 18 ? ' • Includes 18-Hole Par & Yardage Layout' : ''}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">Course Name *</label>
+                          <input
+                            type="text"
+                            value={mc.name}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMissingCoursePrompt((prev) => ({
+                                ...prev,
+                                courses: prev.courses.map((item, i) =>
+                                  i === mcIdx ? { ...item, name: val } : item
+                                )
+                              }));
+                            }}
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">City, State</label>
+                          <input
+                            type="text"
+                            value={mc.city}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMissingCoursePrompt((prev) => ({
+                                ...prev,
+                                courses: prev.courses.map((item, i) =>
+                                  i === mcIdx ? { ...item, city: val } : item
+                                )
+                              }));
+                            }}
+                            placeholder="e.g., Howey-in-the-Hills, FL"
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">
+                            {gender === 'M' ? "Men's Par" : "Women's Par"}
+                          </label>
+                          <input
+                            type="number"
+                            value={mc.par}
+                            onChange={(e) => {
+                              const val = Number(e.target.value) || 72;
+                              setMissingCoursePrompt((prev) => ({
+                                ...prev,
+                                courses: prev.courses.map((item, i) =>
+                                  i === mcIdx ? { ...item, par: val } : item
+                                )
+                              }));
+                            }}
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">
+                            {gender === 'M' ? "Men's Yardage" : "Women's Yardage"}
+                          </label>
+                          <input
+                            type="number"
+                            value={mc.yardage}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMissingCoursePrompt((prev) => ({
+                                ...prev,
+                                courses: prev.courses.map((item, i) =>
+                                  i === mcIdx ? { ...item, yardage: val } : item
+                                )
+                              }));
+                            }}
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-bold"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">City, State</label>
-                  <input
-                    type="text"
-                    value={missingCoursePrompt.city}
-                    onChange={(e) =>
-                      setMissingCoursePrompt({ ...missingCoursePrompt, city: e.target.value })
-                    }
-                    placeholder="e.g., Carlisle, PA"
-                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    {gender === 'M' ? "Men's Par" : "Women's Par"}
-                  </label>
-                  <input
-                    type="number"
-                    value={missingCoursePrompt.par}
-                    onChange={(e) =>
-                      setMissingCoursePrompt({
-                        ...missingCoursePrompt,
-                        par: Number(e.target.value) || 72
-                      })
-                    }
-                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    {gender === 'M' ? "Men's Yardage" : "Women's Yardage"}
-                  </label>
-                  <input
-                    type="number"
-                    value={missingCoursePrompt.yardage}
-                    onChange={(e) =>
-                      setMissingCoursePrompt({
-                        ...missingCoursePrompt,
-                        yardage: e.target.value
-                      })
-                    }
-                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-bold"
-                  />
-                </div>
-              </div>
 
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={savingMissingCourse}
-                  onClick={() => setMissingCoursePrompt(null)}
-                  className="px-3 py-1.5 rounded-md text-xs font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
-                >
-                  Skip / Keep Existing Course
-                </button>
-                <button
-                  type="button"
-                  disabled={savingMissingCourse}
-                  onClick={async () => {
-                    if (!missingCoursePrompt?.name?.trim() || savingMissingCourse) return;
-                    setSavingMissingCourse(true);
-                    try {
-                      const cleanHoles =
-                        Array.isArray(missingCoursePrompt.holes) &&
-                        missingCoursePrompt.holes.length === 18
-                          ? missingCoursePrompt.holes
-                          : [];
-                      const savedCourse = await onSaveCourse?.({
-                        name: missingCoursePrompt.name.trim(),
-                        city: missingCoursePrompt.city.trim(),
-                        menPar: gender === 'M' ? Number(missingCoursePrompt.par) || 72 : 72,
-                        menYardage: gender === 'M' ? Number(missingCoursePrompt.yardage) || 0 : 0,
-                        womenPar: gender === 'W' ? Number(missingCoursePrompt.par) || 72 : 72,
-                        womenYardage: gender === 'W' ? Number(missingCoursePrompt.yardage) || 0 : 0,
-                        menHoles: gender === 'M' ? cleanHoles : [],
-                        womenHoles: gender === 'W' ? cleanHoles : [],
-                        keepBlankHoles: cleanHoles.length === 18
-                      });
-                      if (savedCourse?.id) {
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={savingMissingCourse}
+                    onClick={() => setMissingCoursePrompt(null)}
+                    className="px-3 py-1.5 rounded-md text-xs font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    Skip / Keep Existing Course
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingMissingCourse}
+                    onClick={async () => {
+                      if (savingMissingCourse) return;
+                      setSavingMissingCourse(true);
+                      try {
+                        const updatedRoundCourses = {
+                          ...(activeTournament.roundCourses || {}),
+                          ...(missingCoursePrompt.matchedRoundMap || {})
+                        };
+                        let firstSavedId = '';
+
+                        for (const mc of missingCoursePrompt.courses) {
+                          if (!mc.name?.trim()) continue;
+                          const cleanHoles =
+                            Array.isArray(mc.holes) && mc.holes.length === 18 ? mc.holes : [];
+                          const savedCourse = await onSaveCourse?.({
+                            name: mc.name.trim(),
+                            city: (mc.city || '').trim(),
+                            menPar: gender === 'M' ? Number(mc.par) || 72 : 72,
+                            menYardage: gender === 'M' ? Number(mc.yardage) || 0 : 0,
+                            womenPar: gender === 'W' ? Number(mc.par) || 72 : 72,
+                            womenYardage: gender === 'W' ? Number(mc.yardage) || 0 : 0,
+                            menHoles: gender === 'M' ? cleanHoles : [],
+                            womenHoles: gender === 'W' ? cleanHoles : [],
+                            keepBlankHoles: cleanHoles.length === 18
+                          });
+                          if (savedCourse?.id) {
+                            if (!firstSavedId) firstSavedId = savedCourse.id;
+                            pulledRoundCourses.forEach((prc) => {
+                              if (
+                                normalizeCourseKey(prc.courseName) ===
+                                normalizeCourseKey(mc.name)
+                              ) {
+                                updatedRoundCourses[prc.roundNum] = savedCourse.id;
+                              }
+                            });
+                            updatedRoundCourses[mc.roundNum] = savedCourse.id;
+                          }
+                        }
+
+                        const primaryId =
+                          updatedRoundCourses[1] || firstSavedId || activeTournament.courseId;
                         await onSaveComp?.({
                           ...activeTournament,
-                          courseId: savedCourse.id,
+                          courseId: primaryId,
+                          roundCourses: updatedRoundCourses,
                           teamPlace: teamPlace.trim() || activeTournament.teamPlace || '',
                           bTeamPlace: bTeamPlace.trim() || activeTournament.bTeamPlace || '',
                           cTeamPlace: cTeamPlace.trim() || activeTournament.cTeamPlace || '',
                           totalTeams: Number(totalTeams) || activeTournament.totalTeams || 0
                         });
+                        setMissingCoursePrompt(null);
+                      } finally {
+                        setSavingMissingCourse(false);
                       }
-                      setMissingCoursePrompt(null);
-                    } finally {
-                      setSavingMissingCourse(false);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md text-xs font-extrabold bg-emerald-900 hover:bg-emerald-800 disabled:opacity-50 text-white shadow-xs cursor-pointer"
-                >
-                  {renderLucideIcon(Check, 'w-3.5 h-3.5 text-amber-400')}
-                  {savingMissingCourse ? 'Adding Course...' : 'Confirm & Add Course to Registry'}
-                </button>
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md text-xs font-extrabold bg-emerald-900 hover:bg-emerald-800 disabled:opacity-50 text-white shadow-xs cursor-pointer"
+                  >
+                    {renderLucideIcon(Check, 'w-3.5 h-3.5 text-amber-400')}
+                    {savingMissingCourse
+                      ? 'Adding Course(s)...'
+                      : missingCoursePrompt.courses.length > 1
+                      ? `Confirm & Add ${missingCoursePrompt.courses.length} Courses`
+                      : 'Confirm & Add Course to Registry'}
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-2">
@@ -6534,6 +6637,49 @@ function EventScorecardsSection({
           const isTournamentCollapsed = Boolean(collapsedTournaments[t.id]);
           const tRounds = seasonRounds.filter((r) => r.tournamentId === t.id);
           const crs = courseMap[t.courseId];
+          const roundCourseObjs = {};
+          if (t.roundCourses && typeof t.roundCourses === 'object') {
+            Object.entries(t.roundCourses).forEach(([rKey, cid]) => {
+              if (courseMap[cid]) roundCourseObjs[Number(rKey)] = courseMap[cid];
+            });
+          }
+
+          const uniqueCourseNames = Array.from(
+            new Set(
+              Object.values(roundCourseObjs)
+                .map((c) => c.name)
+                .filter(Boolean)
+            )
+          );
+
+          // Smart resort/complex display: e.g. ["Mission Inn Resort - Las Colinas", "Mission Inn Resort - El Campeon"] -> "Mission Inn Resort"
+          let sharedResortPrefix = '';
+          let headerCourseDisplay = crs?.name || t.venue || 'Course TBD';
+          if (uniqueCourseNames.length > 1) {
+            const splitParts = uniqueCourseNames.map((n) => n.split(/\s+-\s+/));
+            const candidatePrefix = splitParts[0][0]?.trim() || '';
+            if (
+              candidatePrefix &&
+              splitParts.every((parts) => parts.length > 1 && parts[0].trim() === candidatePrefix)
+            ) {
+              sharedResortPrefix = candidatePrefix;
+              headerCourseDisplay = candidatePrefix;
+            } else {
+              headerCourseDisplay = uniqueCourseNames.join(' / ');
+            }
+          } else if (uniqueCourseNames.length === 1) {
+            headerCourseDisplay = uniqueCourseNames[0];
+          }
+
+          const getRoundShortCourseLabel = (rn) => {
+            if (uniqueCourseNames.length <= 1) return '';
+            const fullName = roundCourseObjs[rn]?.name || '';
+            if (!fullName) return '';
+            if (sharedResortPrefix && fullName.startsWith(sharedResortPrefix)) {
+              return fullName.slice(sharedResortPrefix.length).replace(/^\s*-\s*/, '').trim();
+            }
+            return fullName;
+          };
 
           const byEntry = {};
           tRounds.forEach((r) => {
@@ -6750,7 +6896,7 @@ function EventScorecardsSection({
                     <span>&bull;</span>
                     <span className="inline-flex items-center gap-1">
                       {renderLucideIcon(MapPin, 'w-3.5 h-3.5 text-amber-400')}
-                      {crs?.name || t.venue || 'Course TBD'}
+                      {headerCourseDisplay}
                     </span>
                     <span>&bull;</span>
                     <span className="font-semibold text-white">
@@ -6868,37 +7014,45 @@ function EventScorecardsSection({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                              {sq.perRound.map((rd) => (
-                                <div
-                                  key={rd.roundNum}
-                                  className="flex-1 min-w-[140px] bg-slate-50 border border-slate-200/90 rounded-md px-3 py-2"
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[10px] font-extrabold uppercase text-slate-500">
-                                      Rd {rd.roundNum} ({rd.countedNum}/{rd.totalPlayers})
-                                    </span>
-                                    <span className="text-sm font-black text-slate-900">
-                                      {rd.strokes}{' '}
-                                      <span
-                                        className={`text-xs font-black ${
-                                          rd.toPar < 0 ? 'text-red-600' : 'text-slate-600'
-                                        }`}
-                                      >
-                                        ({formatToPar(rd.toPar)})
+                              {sq.perRound.map((rd) => {
+                                const rdCourseLabel = getRoundShortCourseLabel(rd.roundNum);
+                                return (
+                                  <div
+                                    key={rd.roundNum}
+                                    className="flex-1 min-w-[140px] bg-slate-50 border border-slate-200/90 rounded-md px-3 py-2"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[10px] font-extrabold uppercase text-slate-500">
+                                        Rd {rd.roundNum} ({rd.countedNum}/{rd.totalPlayers})
                                       </span>
-                                    </span>
-                                  </div>
-                                  {rd.lowPlayer && (
-                                    <div className="text-[10px] text-slate-500 truncate mt-1">
-                                      Low:{' '}
-                                      <strong className="text-slate-700">
-                                        {rd.lowPlayer.playerName}
-                                      </strong>{' '}
-                                      ({rd.lowPlayer.strokes})
+                                      <span className="text-sm font-black text-slate-900">
+                                        {rd.strokes}{' '}
+                                        <span
+                                          className={`text-xs font-black ${
+                                            rd.toPar < 0 ? 'text-red-600' : 'text-slate-600'
+                                          }`}
+                                        >
+                                          ({formatToPar(rd.toPar)})
+                                        </span>
+                                      </span>
                                     </div>
-                                  )}
-                                </div>
-                              ))}
+                                    {rdCourseLabel && (
+                                      <div className="text-[10px] font-bold text-emerald-800 truncate mt-0.5">
+                                        {rdCourseLabel}
+                                      </div>
+                                    )}
+                                    {rd.lowPlayer && (
+                                      <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                                        Low:{' '}
+                                        <strong className="text-slate-700">
+                                          {rd.lowPlayer.playerName}
+                                        </strong>{' '}
+                                        ({rd.lowPlayer.strokes})
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           </div>
                         );
@@ -6951,11 +7105,19 @@ function EventScorecardsSection({
                             <th className="py-2 px-2 text-center">Pos</th>
                             <th className="py-2 px-3">Golfer</th>
                             <th className="py-2 px-2 text-center">Squad</th>
-                            {roundColumns.map((rn) => (
-                              <th key={rn} className="py-2 px-3 text-center">
-                                R{rn}
-                              </th>
-                            ))}
+                            {roundColumns.map((rn) => {
+                              const colCourse = getRoundShortCourseLabel(rn);
+                              return (
+                                <th key={rn} className="py-2 px-3 text-center">
+                                  <div>R{rn}</div>
+                                  {colCourse && (
+                                    <div className="text-[9px] font-bold normal-case text-emerald-800">
+                                      {colCourse}
+                                    </div>
+                                  )}
+                                </th>
+                              );
+                            })}
                             <th className="py-2 px-3 text-center">Total</th>
                             <th className="py-2 px-3 text-center">vs Par</th>
                             <th className="py-2 px-3 text-right">Scorecard</th>
@@ -7150,6 +7312,8 @@ function EventScorecardsSection({
                                           (h) => Number(h.score) - Number(h.par) >= 2
                                         ).length;
                                         const rdToPar = rd.strokes - rd.par;
+                                        const rdFullCourseName =
+                                          roundCourseObjs[rd.roundNum]?.name || '';
 
                                         return (
                                           <div
@@ -7158,7 +7322,9 @@ function EventScorecardsSection({
                                           >
                                             <div className="flex flex-wrap items-center justify-between gap-2">
                                               <div className="text-xs font-extrabold text-slate-900">
-                                                Round {rd.roundNum}: {out}-{inn}&mdash;
+                                                Round {rd.roundNum}
+                                                {rdFullCourseName ? ` (${rdFullCourseName})` : ''}:{' '}
+                                                {out}-{inn}&mdash;
                                                 <span
                                                   className={
                                                     rdToPar < 0 ? 'text-red-600 font-black' : ''
