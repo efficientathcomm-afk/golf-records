@@ -2019,6 +2019,7 @@ export default function App() {
             genderRoster={genderRoster}
             courses={courses}
             onDeleteTournamentRounds={handleDeleteTournamentRounds}
+            onNotify={setStatusBanner}
           />
         ) : activePillar === 'stats' ? (
           <SeasonCareerCompilerSection
@@ -6436,13 +6437,15 @@ function EventScorecardsSection({
   seasonRounds,
   genderRoster,
   courses,
-  onDeleteTournamentRounds
+  onDeleteTournamentRounds,
+  onNotify
 }) {
   const [expandedCardKey, setExpandedCardKey] = useState('');
   const [squadFilter, setSquadFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState('total');
   const [eventScopeFilter, setEventScopeFilter] = useState('ALL');
   const [collapsedTournaments, setCollapsedTournaments] = useState({});
+  const [copiedSidearmId, setCopiedSidearmId] = useState('');
 
   const playerMap = useMemo(
     () => Object.fromEntries(genderRoster.map((p) => [p.id, p])),
@@ -6855,6 +6858,129 @@ function EventScorecardsSection({
           const formattedBPlace = formatOrdinalPlace(t.bTeamPlace);
           const formattedCPlace = formatOrdinalPlace(t.cTeamPlace);
 
+          const buildSidearmBoxScoreHtml = () => {
+            const esc = (v) =>
+              String(v ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+            const dateDisplay = formatTournamentDateRange(t.startDate, t.endDate);
+            const metaParts = [dateDisplay, headerCourseDisplay];
+            if (formattedAPlace) {
+              metaParts.push(
+                `Gettysburg [A]: ${formattedAPlace}${t.totalTeams ? ` of ${t.totalTeams}` : ''}`
+              );
+            }
+            if (formattedBPlace) {
+              metaParts.push(
+                `Gettysburg [B]: ${formattedBPlace}${t.totalTeams ? ` of ${t.totalTeams}` : ''}`
+              );
+            }
+            if (formattedCPlace) {
+              metaParts.push(
+                `Gettysburg [C]: ${formattedCPlace}${t.totalTeams ? ` of ${t.totalTeams}` : ''}`
+              );
+            }
+
+            const squadBlocks = [squadASummary, squadBSummary, squadCSummary]
+              .filter(Boolean)
+              .map((sq) => {
+                const sqPlace = formatOrdinalPlace(sq.place);
+                const rdParts = sq.perRound
+                  .map(
+                    (rd) =>
+                      `R${rd.roundNum}: ${rd.strokes} (${formatToPar(rd.toPar)})`
+                  )
+                  .join(' | ');
+                return `<p><strong>Gettysburg [${esc(sq.squad)}]${
+                  sqPlace ? ` (${esc(sqPlace)}${t.totalTeams ? ` of ${t.totalTeams}` : ''})` : ''
+                }:</strong> ${esc(rdParts)} &mdash; <strong>Total: ${sq.totalStrokes} (${formatToPar(
+                  sq.toPar
+                )})</strong></p>`;
+              })
+              .join('\n');
+
+            const roundHeaders = roundColumns.map((rn) => `<th>R${rn}</th>`).join('');
+            const sortedForExport = [...allRows].sort(
+              (a, b) =>
+                (squadRank[a.squad] || 9) - (squadRank[b.squad] || 9) ||
+                a.total - b.total
+            );
+
+            const bodyRows = sortedForExport
+              .map((row) => {
+                const sqLabel = row.squad === 'IND' ? 'Ind.' : row.squad;
+                const rdCells = roundColumns
+                  .map((rn) => {
+                    const rdObj = row.roundsByNum[rn];
+                    if (!rdObj) return '<td>-</td>';
+                    const star = row.squad !== 'IND' && !rdObj.counted ? '*' : '';
+                    return `<td>${rdObj.strokes}${star}</td>`;
+                  })
+                  .join('');
+                return `<tr>
+  <td>${esc(row.finishPos || '-')}</td>
+  <td>${esc(row.player?.name || 'Unknown')}</td>
+  <td>${esc(sqLabel)}</td>
+  ${rdCells}
+  <td><strong>${row.total}</strong></td>
+  <td>${esc(formatToPar(row.toPar))}</td>
+</tr>`;
+              })
+              .join('\n');
+
+            return `<div class="sidearm-golf-boxscore">
+<h3>${esc(t.name)}</h3>
+<p><em>${esc(metaParts.join(' • '))}</em></p>
+${squadBlocks}
+<table>
+<thead>
+<tr>
+  <th>Pos.</th>
+  <th>Golfer</th>
+  <th>Squad</th>
+  ${roundHeaders}
+  <th>Total</th>
+  <th>vs. Par</th>
+</tr>
+</thead>
+<tbody>
+${bodyRows}
+</tbody>
+</table>
+<p><small>* Dropped score (Count 4-of-5 team format)</small></p>
+</div>`;
+          };
+
+          const handleCopySidearmBoxScore = () => {
+            const html = buildSidearmBoxScoreHtml();
+            const ta = document.createElement('textarea');
+            ta.value = html;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+              document.execCommand('copy');
+            } catch {
+              // fallback ignored
+            }
+            document.body.removeChild(ta);
+            setCopiedSidearmId(t.id);
+            onNotify?.(`Copied Sidearm HTML box score for ${t.name} to clipboard.`);
+            setTimeout(() => setCopiedSidearmId(''), 2200);
+          };
+
+          const handleDownloadSidearmBoxScore = () => {
+            const html = buildSidearmBoxScoreHtml();
+            downloadTextFile(
+              `${slugifyId('sidearm_golf', t.name)}.html`,
+              html,
+              'text/html;charset=utf-8;'
+            );
+            onNotify?.(`Downloaded Sidearm box score HTML for ${t.name}.`);
+          };
+
           return (
             <div
               key={t.id}
@@ -6942,6 +7068,30 @@ function EventScorecardsSection({
                         {formattedCPlace} Place
                         {t.totalTeams ? ` of ${t.totalTeams}` : ''}
                       </div>
+                    </div>
+                  )}
+
+                  {allRows.length > 0 && (
+                    <div className="inline-flex items-center rounded-lg overflow-hidden border border-emerald-500/50 bg-emerald-900/90">
+                      <button
+                        type="button"
+                        onClick={handleCopySidearmBoxScore}
+                        className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-100 hover:bg-emerald-800 px-2.5 py-2 cursor-pointer transition"
+                        title="Copy Sidearm-ready HTML table & team summary"
+                      >
+                        {copiedSidearmId === t.id
+                          ? renderLucideIcon(Check, 'w-3.5 h-3.5 text-amber-400')
+                          : renderLucideIcon(Copy, 'w-3.5 h-3.5 text-amber-400')}
+                        <span>{copiedSidearmId === t.id ? 'Copied Sidearm' : 'Sidearm Copy'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadSidearmBoxScore}
+                        className="inline-flex items-center text-emerald-200 hover:bg-emerald-800 border-l border-emerald-700/80 px-2 py-2 cursor-pointer transition"
+                        title="Download Sidearm HTML file"
+                      >
+                        {renderLucideIcon(Download, 'w-3.5 h-3.5')}
+                      </button>
                     </div>
                   )}
 
