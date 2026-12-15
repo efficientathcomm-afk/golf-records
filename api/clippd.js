@@ -94,6 +94,12 @@ export default async function handler(req, res) {
             objects.push(JSON.parse(sourceText.slice(start, end)));
           } catch {
             // ignore partial fragment
+          }
+        }
+      }
+      return objects;
+    };
+
     // 3. Extract Course 18-hole pars & yardages by courseId AND roundId from playerLeaderboard.courses
     const coursesById = {};
     const coursesByRound = {};
@@ -150,7 +156,6 @@ export default async function handler(req, res) {
           };
 
           if (cId) {
-            // Keep whichever record has full 18-hole pars/yards
             if (!coursesById[cId] || (built.length === 18 && !coursesById[cId].holes?.length)) {
               coursesById[cId] = courseRecord;
             }
@@ -278,16 +283,7 @@ export default async function handler(req, res) {
         }
       }
 
-      // Player-level object matching Clippd's exact schema:
-      // {
-      //   schoolId: "4038", schoolName: "Gettysburg [A]", teamLabel: "A",
-      //   playerId: "5378", playerName: "Andrew Ekstrom", playerType: "team",
-      //   currentRank: 2, scores: [-3, -3], strokes: [69, 69],
-      //   rounds: [
-      //     { roundId: 1, strokes: [5,4,3,3,4,3,3,4,5,4,3,4,3,3,3,4,6,5], scores: [...] },
-      //     { roundId: 2, strokes: [5,4,3,3,4,3,4,5,5,4,4,4,4,4,3,3,5,2], scores: [...] }
-      //   ]
-      // }
+      // Player-level object matching Clippd's schema
       if (isGettysburgNode(node) && node.playerName) {
         const playerName = String(node.playerName).trim();
         const clippdPlayerId = node.playerId ? String(node.playerId) : '';
@@ -316,6 +312,18 @@ export default async function handler(req, res) {
         const isTiedPlayer =
           Boolean(node.isTied || node.tied) ||
           (rankStr && (rankOccurrences[rankStr] || 0) > 1);
+        const finishPos = rankStr ? (isTiedPlayer ? `T-${rankStr}` : rankStr) : '';
+
+        const roundsArr = Array.isArray(node.rounds) ? node.rounds : [];
+        const grossArray = Array.isArray(node.strokes) ? node.strokes : [];
+        const relArray = Array.isArray(node.scores) ? node.scores : [];
+        const parArray = Array.isArray(node.pars) ? node.pars : [];
+        const maxRounds = Math.max(roundsArr.length, grossArray.length, relArray.length);
+
+        for (let rIdx = 0; rIdx < maxRounds; rIdx++) {
+          const rObj = roundsArr[rIdx] || null;
+          const rNum = Number(rObj?.roundId || rObj?.round || rIdx + 1) || rIdx + 1;
+
           const rCourseId =
             rObj?.courseId !== undefined && rObj?.courseId !== null
               ? String(rObj.courseId)
@@ -352,7 +360,7 @@ export default async function handler(req, res) {
             roundCourse?.totalPar ||
             Number(node.par || node.coursePar || 72);
 
-          // Extract 18-hole strokes array from rObj.strokes (and exact hole pars from rObj.scores if available!)
+          // Extract 18-hole strokes array from rObj.strokes (and exact hole pars from rObj.scores if available)
           let builtHoles = [];
           if (rObj && Array.isArray(rObj.strokes) && rObj.strokes.length === 18) {
             const holeRelScores =
@@ -361,7 +369,12 @@ export default async function handler(req, res) {
               const tpl = activeTemplate[hIdx] || { hole: hIdx + 1, par: 4, yards: 0 };
               const strokeVal = Number(sc) || 0;
               let holePar = Number(tpl.par) || 4;
-              if (holeRelScores && strokeVal > 0 && holeRelScores[hIdx] !== null && holeRelScores[hIdx] !== undefined) {
+              if (
+                holeRelScores &&
+                strokeVal > 0 &&
+                holeRelScores[hIdx] !== null &&
+                holeRelScores[hIdx] !== undefined
+              ) {
                 const relNum = holeRelScores[hIdx] === 'E' ? 0 : Number(holeRelScores[hIdx]);
                 const derivedPar = strokeVal - relNum;
                 if (derivedPar >= 3 && derivedPar <= 6) {
