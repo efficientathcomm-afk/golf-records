@@ -4900,6 +4900,7 @@ function TournamentIngestionSection({
             playerId: identity.athlete?.id || '',
             matchType: identity.matchType,
             roundNum: Number(item.roundNum) || targetRoundNum,
+            courseName: item.courseName || '',
             strokes: Number(item.strokes) || defaultRoundPar,
             par: Number(item.par) || defaultRoundPar,
             squad: item.squad || 'A',
