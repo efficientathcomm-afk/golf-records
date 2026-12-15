@@ -319,10 +319,35 @@ export default async function handler(req, res) {
         const relArray = Array.isArray(node.scores) ? node.scores : [];
         const parArray = Array.isArray(node.pars) ? node.pars : [];
         const maxRounds = Math.max(roundsArr.length, grossArray.length, relArray.length);
+        const allParsedCourses = Object.values(coursesById);
 
         for (let rIdx = 0; rIdx < maxRounds; rIdx++) {
           const rObj = roundsArr[rIdx] || null;
           const rNum = Number(rObj?.roundId || rObj?.round || rIdx + 1) || rIdx + 1;
+
+          // Derive exact 18-hole pars from rObj.strokes - rObj.scores first so split-course rounds match the exact course played!
+          let derivedPars = null;
+          if (
+            rObj &&
+            Array.isArray(rObj.strokes) &&
+            rObj.strokes.length === 18 &&
+            Array.isArray(rObj.scores) &&
+            rObj.scores.length === 18
+          ) {
+            const candidatePars = rObj.strokes.map((sc, hIdx) => {
+              const strokeVal = Number(sc) || 0;
+              const rawRel = rObj.scores[hIdx];
+              if (strokeVal > 0 && rawRel !== null && rawRel !== undefined) {
+                const relNum = rawRel === 'E' ? 0 : Number(rawRel);
+                const p = strokeVal - relNum;
+                if (p >= 3 && p <= 6) return p;
+              }
+              return null;
+            });
+            if (candidatePars.every((p) => p !== null)) {
+              derivedPars = candidatePars;
+            }
+          }
 
           const rCourseId =
             rObj?.courseId !== undefined && rObj?.courseId !== null
@@ -330,12 +355,21 @@ export default async function handler(req, res) {
               : '';
           const rExplicitCourseName = String(rObj?.courseName || '').trim();
           const roundCandidates = coursesByRound[rNum] || [];
+
+          const matchesPars = (cRec) =>
+            derivedPars &&
+            Array.isArray(cRec?.holes) &&
+            cRec.holes.length === 18 &&
+            cRec.holes.every((h, idx) => Number(h.par) === derivedPars[idx]);
+
           const roundCourse =
             (rCourseId && coursesById[rCourseId]) ||
             (rExplicitCourseName &&
-              Object.values(coursesById).find(
+              allParsedCourses.find(
                 (c) => c.courseName.toLowerCase() === rExplicitCourseName.toLowerCase()
               )) ||
+            (derivedPars && roundCandidates.find(matchesPars)) ||
+            (derivedPars && allParsedCourses.find(matchesPars)) ||
             (roundCandidates.length === 1 ? roundCandidates[0] : null) ||
             null;
 
@@ -363,24 +397,10 @@ export default async function handler(req, res) {
           // Extract 18-hole strokes array from rObj.strokes (and exact hole pars from rObj.scores if available)
           let builtHoles = [];
           if (rObj && Array.isArray(rObj.strokes) && rObj.strokes.length === 18) {
-            const holeRelScores =
-              Array.isArray(rObj.scores) && rObj.scores.length === 18 ? rObj.scores : null;
             builtHoles = rObj.strokes.map((sc, hIdx) => {
               const tpl = activeTemplate[hIdx] || { hole: hIdx + 1, par: 4, yards: 0 };
               const strokeVal = Number(sc) || 0;
-              let holePar = Number(tpl.par) || 4;
-              if (
-                holeRelScores &&
-                strokeVal > 0 &&
-                holeRelScores[hIdx] !== null &&
-                holeRelScores[hIdx] !== undefined
-              ) {
-                const relNum = holeRelScores[hIdx] === 'E' ? 0 : Number(holeRelScores[hIdx]);
-                const derivedPar = strokeVal - relNum;
-                if (derivedPar >= 3 && derivedPar <= 6) {
-                  holePar = derivedPar;
-                }
-              }
+              const holePar = derivedPars ? derivedPars[hIdx] : Number(tpl.par) || 4;
               return {
                 hole: hIdx + 1,
                 par: holePar,
