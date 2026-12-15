@@ -94,13 +94,8 @@ export default async function handler(req, res) {
             objects.push(JSON.parse(sourceText.slice(start, end)));
           } catch {
             // ignore partial fragment
-          }
-        }
-      }
-      return objects;
-    };
-
-    // 3. Extract Course 18-hole pars & yardages by roundId from playerLeaderboard.courses
+    // 3. Extract Course 18-hole pars & yardages by courseId AND roundId from playerLeaderboard.courses
+    const coursesById = {};
     const coursesByRound = {};
     const roundCoursesList = [];
     let holeTemplate = [];
@@ -124,11 +119,12 @@ export default async function handler(req, res) {
       try {
         const parsedCourses = JSON.parse(courseArrayMatch[1]);
         parsedCourses.forEach((c) => {
-          const cName = String(c.courseName || '').trim();
+          const cId = c.courseId !== undefined && c.courseId !== null ? String(c.courseId) : '';
+          const cName = String(c.courseName || c.name || '').trim();
           if (!detectedCourseName && cName) {
             detectedCourseName = cName;
           }
-          const rId = Number(c.roundId) || 1;
+          const rId = Number(c.roundId) || 0;
           const pars = Array.isArray(c.pars) && c.pars.length === 18 ? c.pars.map(Number) : [];
           const yards = Array.isArray(c.yards) && c.yards.length === 18 ? c.yards.map(Number) : [];
           const built =
@@ -145,20 +141,24 @@ export default async function handler(req, res) {
             Number(c.totalYardage || c.yardage) ||
             (yards.length === 18 ? yards.reduce((s, n) => s + n, 0) : 0);
 
-          coursesByRound[rId] = {
+          const courseRecord = {
+            courseId: cId,
             courseName: cName,
             totalPar,
             totalYards,
             holes: built
           };
-          roundCoursesList.push({
-            roundNum: rId,
-            courseName: cName,
-            city: detectedCourseCity,
-            par: totalPar,
-            yardage: totalYards,
-            holes: built
-          });
+
+          if (cId) {
+            // Keep whichever record has full 18-hole pars/yards
+            if (!coursesById[cId] || (built.length === 18 && !coursesById[cId].holes?.length)) {
+              coursesById[cId] = courseRecord;
+            }
+          }
+          if (rId > 0) {
+            if (!coursesByRound[rId]) coursesByRound[rId] = [];
+            coursesByRound[rId].push(courseRecord);
+          }
           if (holeTemplate.length === 0 && built.length === 18) {
             holeTemplate = built;
           }
@@ -197,6 +197,7 @@ export default async function handler(req, res) {
 
     const entries = [];
     const seenKeys = new Set();
+    const gettysburgCourseByRound = {};
     let teamPlace = '';
     let bTeamPlace = '';
     let cTeamPlace = '';
@@ -315,46 +316,35 @@ export default async function handler(req, res) {
         const isTiedPlayer =
           Boolean(node.isTied || node.tied) ||
           (rankStr && (rankOccurrences[rankStr] || 0) > 1);
-        const finishPos = rankStr
-          ? isTiedPlayer && !/^T/i.test(rankStr)
-            ? `T-${rankStr}`
-            : rankStr
-          : '';
-
-        const grossArray = Array.isArray(node.strokes) ? node.strokes : [];
-        const relArray = Array.isArray(node.scores) ? node.scores : [];
-        const parArray = Array.isArray(node.totalPar) ? node.totalPar : [];
-        const roundObjects = Array.isArray(node.rounds) ? node.rounds : [];
-
-        const roundCount = Math.max(grossArray.length, relArray.length, roundObjects.length);
-
-        for (let rIdx = 0; rIdx < roundCount; rIdx++) {
-          const rObj =
-            roundObjects.find((ro) => Number(ro.roundId) === rIdx + 1) ||
-            roundObjects[rIdx] ||
+          const rCourseId =
+            rObj?.courseId !== undefined && rObj?.courseId !== null
+              ? String(rObj.courseId)
+              : '';
+          const rExplicitCourseName = String(rObj?.courseName || '').trim();
+          const roundCandidates = coursesByRound[rNum] || [];
+          const roundCourse =
+            (rCourseId && coursesById[rCourseId]) ||
+            (rExplicitCourseName &&
+              Object.values(coursesById).find(
+                (c) => c.courseName.toLowerCase() === rExplicitCourseName.toLowerCase()
+              )) ||
+            (roundCandidates.length === 1 ? roundCandidates[0] : null) ||
             null;
-          const rNum = Number(rObj?.roundId) || rIdx + 1;
 
-          // Skip cancelled/unplayed rounds (e.g., Clippd emits strokes: 0, thru: "0" or null, and scores: 0)
-          const rStatus = String(rObj?.playerStatus || '').toUpperCase();
-          const rThru = String(rObj?.thru ?? '').trim().toUpperCase();
-          const hasPlayedHoles =
-            rObj &&
-            Array.isArray(rObj.strokes) &&
-            rObj.strokes.some((sc) => Number(sc) > 0);
-          const rawGrossVal = Number(grossArray[rIdx]);
+          const resolvedCourseName =
+            rExplicitCourseName || roundCourse?.courseName || detectedCourseName || '';
 
-          if (
-            rStatus === 'CANCELLED' ||
-            rStatus === 'CANCELED' ||
-            rStatus === 'NOT_STARTED' ||
-            rStatus === 'DNS' ||
-            (!hasPlayedHoles && (!rawGrossVal || rawGrossVal <= 0) && (rThru === '' || rThru === '0'))
-          ) {
-            continue;
+          if (resolvedCourseName && !gettysburgCourseByRound[rNum]) {
+            gettysburgCourseByRound[rNum] = {
+              roundNum: rNum,
+              courseName: resolvedCourseName,
+              city: detectedCourseCity,
+              par: roundCourse?.totalPar || Number(parArray[rIdx]) || 72,
+              yardage: roundCourse?.totalYards || 0,
+              holes: roundCourse?.holes?.length === 18 ? roundCourse.holes : []
+            };
           }
 
-          const roundCourse = coursesByRound[rNum] || null;
           const activeTemplate =
             roundCourse?.holes?.length === 18 ? roundCourse.holes : holeTemplate;
           const defaultPar =
@@ -362,16 +352,27 @@ export default async function handler(req, res) {
             roundCourse?.totalPar ||
             Number(node.par || node.coursePar || 72);
 
-          // Extract 18-hole strokes array from rObj.strokes!
+          // Extract 18-hole strokes array from rObj.strokes (and exact hole pars from rObj.scores if available!)
           let builtHoles = [];
           if (rObj && Array.isArray(rObj.strokes) && rObj.strokes.length === 18) {
+            const holeRelScores =
+              Array.isArray(rObj.scores) && rObj.scores.length === 18 ? rObj.scores : null;
             builtHoles = rObj.strokes.map((sc, hIdx) => {
               const tpl = activeTemplate[hIdx] || { hole: hIdx + 1, par: 4, yards: 0 };
+              const strokeVal = Number(sc) || 0;
+              let holePar = Number(tpl.par) || 4;
+              if (holeRelScores && strokeVal > 0 && holeRelScores[hIdx] !== null && holeRelScores[hIdx] !== undefined) {
+                const relNum = holeRelScores[hIdx] === 'E' ? 0 : Number(holeRelScores[hIdx]);
+                const derivedPar = strokeVal - relNum;
+                if (derivedPar >= 3 && derivedPar <= 6) {
+                  holePar = derivedPar;
+                }
+              }
               return {
                 hole: hIdx + 1,
-                par: Number(tpl.par) || 4,
+                par: holePar,
                 yards: Number(tpl.yards) || 0,
-                score: Number(sc) || 0
+                score: strokeVal
               };
             });
           }
@@ -409,6 +410,7 @@ export default async function handler(req, res) {
             playerName,
             squad,
             roundNum: rNum,
+            courseName: resolvedCourseName,
             strokes,
             par,
             finishPos,
@@ -422,6 +424,49 @@ export default async function handler(req, res) {
     };
 
     candidateObjects.forEach(inspectNode);
+
+    // Build final roundCoursesList prioritizing the actual courses Gettysburg played in each round
+    const allRoundNums = Array.from(
+      new Set([
+        ...Object.keys(gettysburgCourseByRound).map(Number),
+        ...Object.keys(coursesByRound).map(Number)
+      ])
+    ).sort((a, b) => a - b);
+
+    allRoundNums.forEach((rn) => {
+      if (gettysburgCourseByRound[rn]) {
+        roundCoursesList.push(gettysburgCourseByRound[rn]);
+      } else if (coursesByRound[rn]?.length > 0) {
+        const fallbackC = coursesByRound[rn][0];
+        roundCoursesList.push({
+          roundNum: rn,
+          courseName: fallbackC.courseName,
+          city: detectedCourseCity,
+          par: fallbackC.totalPar,
+          yardage: fallbackC.totalYards,
+          holes: fallbackC.holes
+        });
+      }
+    });
+
+    // Also include any unique course from coursesById not yet represented (e.g., if a round lacked roundId)
+    Object.values(coursesById).forEach((cRec) => {
+      if (
+        cRec.courseName &&
+        !roundCoursesList.some(
+          (rc) => rc.courseName.toLowerCase() === cRec.courseName.toLowerCase()
+        )
+      ) {
+        roundCoursesList.push({
+          roundNum: roundCoursesList.length + 1,
+          courseName: cRec.courseName,
+          city: detectedCourseCity,
+          par: cRec.totalPar,
+          yardage: cRec.totalYards,
+          holes: cRec.holes
+        });
+      }
+    });
 
     const cardsWith18Holes = entries.filter((e) => e.holes && e.holes.length === 18).length;
 
