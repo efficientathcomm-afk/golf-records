@@ -1548,6 +1548,26 @@ export default function App() {
       });
     });
 
+    // Automatically link per-round courses from staged rows (e.g., Rounds 1-4 in split/championship events)
+    const derivedRoundCourses = { ...(updatedTrn.roundCourses || {}) };
+    stagedRounds.forEach((row) => {
+      const rNum = Number(row.roundNum) || 1;
+      const cName = String(row.courseName || '').trim();
+      if (cName) {
+        const matched = findMatchingCourse(courses, cName);
+        if (matched?.id) {
+          derivedRoundCourses[rNum] = matched.id;
+        }
+      }
+    });
+    if (Object.keys(derivedRoundCourses).length > 0) {
+      updatedTrn.roundCourses = derivedRoundCourses;
+      if (!updatedTrn.courseId && derivedRoundCourses[1]) {
+        updatedTrn.courseId = derivedRoundCourses[1];
+      }
+      setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updatedTrn : t)));
+    }
+
     const replacedPlayerIds = new Set(builtRounds.map((r) => r.playerId));
     setRounds((prev) => {
       const filtered = prev.filter(
@@ -4871,20 +4891,24 @@ function TournamentIngestionSection({
         });
       } else {
         setMissingCoursePrompt(null);
-        const primaryMatchedId =
-          matchedRoundMap[1] || Object.values(matchedRoundMap)[0] || '';
-        const hasRoundCourses = Object.keys(matchedRoundMap).length > 0;
-        if (activeTournament && (primaryMatchedId || hasRoundCourses)) {
-          await onSaveComp?.({
-            ...activeTournament,
-            courseId: primaryMatchedId || activeTournament.courseId,
-            ...(hasRoundCourses ? { roundCourses: matchedRoundMap } : {}),
-            teamPlace: payload.teamPlace ? String(payload.teamPlace) : activeTournament.teamPlace || '',
-            bTeamPlace: payload.bTeamPlace ? String(payload.bTeamPlace) : activeTournament.bTeamPlace || '',
-            cTeamPlace: payload.cTeamPlace ? String(payload.cTeamPlace) : activeTournament.cTeamPlace || '',
-            totalTeams: Number(payload.totalTeams) || activeTournament.totalTeams || 0
-          });
-        }
+      }
+
+      const primaryMatchedId =
+        matchedRoundMap[1] || Object.values(matchedRoundMap)[0] || '';
+      const hasRoundCourses = Object.keys(matchedRoundMap).length > 0;
+      if (activeTournament && (primaryMatchedId || hasRoundCourses)) {
+        await onSaveComp?.({
+          ...activeTournament,
+          courseId: primaryMatchedId || activeTournament.courseId,
+          roundCourses: {
+            ...(activeTournament.roundCourses || {}),
+            ...matchedRoundMap
+          },
+          teamPlace: payload.teamPlace ? String(payload.teamPlace) : activeTournament.teamPlace || '',
+          bTeamPlace: payload.bTeamPlace ? String(payload.bTeamPlace) : activeTournament.bTeamPlace || '',
+          cTeamPlace: payload.cTeamPlace ? String(payload.cTeamPlace) : activeTournament.cTeamPlace || '',
+          totalTeams: Number(payload.totalTeams) || activeTournament.totalTeams || 0
+        });
       }
 
       if (Array.isArray(payload.entries) && payload.entries.length > 0) {
