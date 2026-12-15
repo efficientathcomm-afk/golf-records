@@ -2068,6 +2068,7 @@ export default function App() {
             gender={gender}
             genderRoster={genderRoster}
             tournaments={tournaments}
+            courses={courses}
             allGenderRounds={allGenderRounds}
             focusAthlete={recordBookFocus}
           />
@@ -8587,15 +8588,18 @@ function RecordBookSection({
   gender,
   genderRoster,
   tournaments,
+  courses = [],
   allGenderRounds,
   focusAthlete
 }) {
-  const [recordTab, setRecordTab] = useState('lowRounds'); // 'lowRounds' | 'tournaments' | 'series' | 'wins' | 'aces' | 'athlete'
+  const [recordTab, setRecordTab] = useState('lowRounds'); // 'lowRounds' | 'tournaments' | 'series' | 'courses' | 'wins' | 'aces' | 'athlete'
   const [formatFilter, setFormatFilter] = useState('18'); // '18' | '36' | '54' | '72'
   const [parFilter, setParFilter] = useState('ALL'); // 'ALL' | '70' | '71' | '72'
   const [classScope, setClassScope] = useState('ALL'); // 'ALL' | 'FR'
   const [selectedAthleteId, setSelectedAthleteId] = useState(genderRoster[0]?.id || '');
   const [athleteLookupQuery, setAthleteLookupQuery] = useState('');
+  const [expandedSeriesId, setExpandedSeriesId] = useState('');
+  const [expandedCourseStatId, setExpandedCourseStatId] = useState('');
 
   useEffect(() => {
     if (focusAthlete?.athleteId) {
@@ -8627,6 +8631,11 @@ function RecordBookSection({
   const compMap = useMemo(
     () => Object.fromEntries(genderComps.map((t) => [t.id, t])),
     [genderComps]
+  );
+
+  const courseMap = useMemo(
+    () => Object.fromEntries((courses || []).map((c) => [c.id, c])),
+    [courses]
   );
 
   // Deduplicated individual rounds across all seasons
@@ -8830,12 +8839,18 @@ function RecordBookSection({
           bestTeamPlace: null,
           bestTeamPlaceNum: 999,
           lowTeamScore: null,
-          lowIndividual: null
+          lowIndividual: null,
+          editions: []
         };
       }
       const bucket = map[sKey];
       bucket.appearances += 1;
       if (t.season) bucket.seasons.add(t.season);
+      bucket.editions.push({
+        tournament: t,
+        squadA: squadTotals.A,
+        lowInd: lowIndEntry
+      });
 
       const placeMatch = String(t.teamPlace || '').match(/(\d+)/);
       if (placeMatch) {
@@ -8878,6 +8893,111 @@ function RecordBookSection({
 
     return Object.values(map).sort((a, b) => b.appearances - a.appearances || a.title.localeCompare(b.title));
   }, [allTimeTournamentLedger]);
+
+  // 3B. Course History, Records & Stats Rollup
+  const courseHistoryStats = useMemo(() => {
+    const map = {};
+
+    const ensureBucket = (courseObj, fallbackName = '') => {
+      const cName = String(courseObj?.name || fallbackName || '').trim();
+      if (!cName) return null;
+      const key = courseObj?.id || slugifyId('crs_hist', normalizeCourseKey(cName));
+      if (!map[key]) {
+        map[key] = {
+          id: key,
+          name: cName,
+          city: courseObj?.city || '',
+          par: gender === 'M' ? courseObj?.menPar || null : courseObj?.womenPar || null,
+          yardage:
+            gender === 'M' ? courseObj?.menYardage || null : courseObj?.womenYardage || null,
+          tournaments: new Set(),
+          rounds: [],
+          teamRoundBuckets: {}
+        };
+      }
+      return map[key];
+    };
+
+    dedupedAllRounds.forEach((r) => {
+      const trn = compMap[r.tournamentId];
+      const roundSpecificCourseId =
+        r.courseId || trn?.roundCourses?.[Number(r.roundNum) || 1] || trn?.courseId || '';
+      const courseObj =
+        courseMap[roundSpecificCourseId] ||
+        (r.courseName ? findMatchingCourse(courses, r.courseName) : null) ||
+        (trn?.venue ? findMatchingCourse(courses, trn.venue.split('/')[0].trim()) : null);
+      const bucket = ensureBucket(courseObj, r.courseName || trn?.venue || '');
+      if (!bucket) return;
+
+      if (!bucket.par && r.par) bucket.par = r.par;
+      if (r.tournamentId) bucket.tournaments.add(r.tournamentId);
+      bucket.rounds.push(r);
+
+      const sq = r.squad || (r.role === 'ind' ? 'IND' : 'A');
+      if (sq === 'A' || sq === 'B' || sq === 'C') {
+        const tk = `${sq}__${r.tournamentId}__R${Number(r.roundNum) || 1}`;
+        if (!bucket.teamRoundBuckets[tk]) bucket.teamRoundBuckets[tk] = [];
+        bucket.teamRoundBuckets[tk].push(r);
+      }
+    });
+
+    return Object.values(map)
+      .map((b) => {
+        const rdsCount = b.rounds.length;
+        const totalStrokes = b.rounds.reduce((s, r) => s + r.strokes, 0);
+        const avg = rdsCount > 0 ? totalStrokes / rdsCount : null;
+        const parOrBetter = b.rounds.filter((r) => r.strokes <= r.par).length;
+
+        const sortedInd = [...b.rounds].sort(
+          (a, b2) => a.strokes - b2.strokes || a.strokes - a.par - (b2.strokes - b2.par)
+        );
+        const lowIndRound = sortedInd[0] || null;
+        const lowIndPlayer = lowIndRound ? playerMap[lowIndRound.playerId] : null;
+        const lowIndTrn = lowIndRound ? compMap[lowIndRound.tournamentId] : null;
+
+        let lowTeam18 = null;
+        Object.values(b.teamRoundBuckets).forEach((list) => {
+          const counted = list.filter((r) => r.counted);
+          const active =
+            counted.length > 0
+              ? counted
+              : [...list].sort((x, y) => x.strokes - y.strokes).slice(0, 4);
+          if (active.length === 0) return;
+          const teamSum = active.reduce((s, r) => s + r.strokes, 0);
+          const teamPar = active.reduce((s, r) => s + r.par, 0);
+          const sampleTrn = compMap[active[0].tournamentId];
+          if (!lowTeam18 || teamSum < lowTeam18.strokes) {
+            lowTeam18 = {
+              strokes: teamSum,
+              toPar: teamSum - teamPar,
+              season: active[0].season,
+              tournamentName: sampleTrn?.name || ''
+            };
+          }
+        });
+
+        return {
+          ...b,
+          eventsCount: b.tournaments.size,
+          roundsCount: rdsCount,
+          avg,
+          parOrBetter,
+          lowInd: lowIndRound
+            ? {
+                strokes: lowIndRound.strokes,
+                toPar: lowIndRound.strokes - lowIndRound.par,
+                playerId: lowIndRound.playerId,
+                playerName: lowIndPlayer?.name || lowIndRound.playerId,
+                season: lowIndRound.season,
+                tournamentName: lowIndTrn?.name || ''
+              }
+            : null,
+          lowTeam18,
+          topRounds: sortedInd.slice(0, 10)
+        };
+      })
+      .sort((a, b) => b.roundsCount - a.roundsCount || a.name.localeCompare(b.name));
+  }, [dedupedAllRounds, compMap, courseMap, courses, gender, playerMap]);
 
   // 4. Team & Individual Wins Ledger
   const winsLedger = useMemo(() => {
@@ -9043,6 +9163,7 @@ function RecordBookSection({
             { id: 'lowRounds', label: 'Low Scores (18/36/54/72)', icon: TrendingDown },
             { id: 'tournaments', label: `All-Time Results (${allTimeTournamentLedger.length})`, icon: Calendar },
             { id: 'series', label: `Tournament Series (${seriesSummaries.length})`, icon: Layers },
+            { id: 'courses', label: `Course Records (${courseHistoryStats.length})`, icon: MapPin },
             {
               id: 'wins',
               label: `Wins (${winsLedger.teamWins.length + winsLedger.medallistWins.length})`,
@@ -9303,9 +9424,14 @@ function RecordBookSection({
       {/* TAB 3: CANONICAL TOURNAMENT SERIES SUMMARIES */}
       {recordTab === 'series' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-900">
-            Canonical Tournament Series History ({seriesSummaries.length} Annual Events)
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+              Canonical Tournament Series History ({seriesSummaries.length} Annual Events)
+            </h3>
+            <span className="text-[11px] text-slate-500">
+              Click any series row to view year-by-year editions
+            </span>
+          </div>
           <div className="overflow-x-auto border border-slate-200 rounded-lg">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 text-slate-600 uppercase border-b">
@@ -9325,33 +9451,307 @@ function RecordBookSection({
                     </td>
                   </tr>
                 ) : (
-                  seriesSummaries.map((ser) => (
-                    <tr key={ser.id} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-3 font-bold text-slate-900">{ser.title}</td>
-                      <td className="py-2.5 px-2 text-center font-extrabold text-emerald-900">
-                        {ser.appearances}
-                      </td>
-                      <td className="py-2.5 px-3 text-center font-bold text-slate-800">
-                        {ser.bestTeamPlace || '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-center font-bold">
-                        {ser.lowTeamScore
-                          ? `${ser.lowTeamScore.strokes} (${formatToPar(
-                              ser.lowTeamScore.toPar
-                            )}) • ${ser.lowTeamScore.season}`
-                          : '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-700">
-                        {ser.lowIndividual
-                          ? `${ser.lowIndividual.playerName} — ${
-                              ser.lowIndividual.strokes
-                            } (${formatToPar(ser.lowIndividual.toPar)}) • ${
-                              ser.lowIndividual.season
-                            }`
-                          : '—'}
-                      </td>
-                    </tr>
-                  ))
+                  seriesSummaries.map((ser) => {
+                    const isOpen = expandedSeriesId === ser.id;
+                    return (
+                      <React.Fragment key={ser.id}>
+                        <tr
+                          onClick={() => setExpandedSeriesId(isOpen ? '' : ser.id)}
+                          className={`cursor-pointer transition ${
+                            isOpen ? 'bg-emerald-50/70' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <td className="py-2.5 px-3 font-bold text-slate-900">
+                            <span className="inline-block w-4 text-emerald-800 font-black">
+                              {isOpen ? '▾' : '▸'}
+                            </span>
+                            {ser.title}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-extrabold text-emerald-900">
+                            {ser.appearances}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-bold text-slate-800">
+                            {ser.bestTeamPlace || '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-bold">
+                            {ser.lowTeamScore
+                              ? `${ser.lowTeamScore.strokes} (${formatToPar(
+                                  ser.lowTeamScore.toPar
+                                )}) • ${ser.lowTeamScore.season}`
+                              : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-700">
+                            {ser.lowIndividual
+                              ? `${ser.lowIndividual.playerName} — ${
+                                  ser.lowIndividual.strokes
+                                } (${formatToPar(ser.lowIndividual.toPar)}) • ${
+                                  ser.lowIndividual.season
+                                }`
+                              : '—'}
+                          </td>
+                        </tr>
+                        {isOpen && ser.editions.length > 0 && (
+                          <tr className="bg-slate-50">
+                            <td colSpan={5} className="p-3">
+                              <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2">
+                                <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-950">
+                                  {ser.title} — Year-by-Year Results ({ser.editions.length})
+                                </div>
+                                <table className="w-full text-xs border-collapse">
+                                  <thead>
+                                    <tr className="border-b border-slate-200 text-[10px] uppercase text-slate-500">
+                                      <th className="py-1.5 px-2 text-left">Season</th>
+                                      <th className="py-1.5 px-2 text-left">Date</th>
+                                      <th className="py-1.5 px-2 text-center">Finish</th>
+                                      <th className="py-1.5 px-2 text-center">Team Score</th>
+                                      <th className="py-1.5 px-2 text-left">Low Golfer</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {ser.editions.map((ed) => (
+                                      <tr key={ed.tournament.id}>
+                                        <td className="py-1.5 px-2 font-bold text-slate-700">
+                                          {ed.tournament.season}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-slate-500">
+                                          {formatTournamentDateRange(
+                                            ed.tournament.startDate,
+                                            ed.tournament.endDate
+                                          )}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-center font-extrabold text-emerald-900">
+                                          {ed.tournament.teamPlace
+                                            ? `${formatOrdinalPlace(ed.tournament.teamPlace)}${
+                                                ed.tournament.totalTeams
+                                                  ? `/${ed.tournament.totalTeams}`
+                                                  : ''
+                                              }`
+                                            : '—'}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-center font-bold">
+                                          {ed.squadA
+                                            ? `${ed.squadA.strokes} (${formatToPar(
+                                                ed.squadA.toPar
+                                              )})`
+                                            : '—'}
+                                        </td>
+                                        <td className="py-1.5 px-2">
+                                          {ed.lowInd ? (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                jumpToAthleteHistory(ed.lowInd.playerId)
+                                              }
+                                              className="hover:underline cursor-pointer"
+                                            >
+                                              <strong>{ed.lowInd.player?.name}</strong> —{' '}
+                                              {ed.lowInd.totalStrokes} (
+                                              {formatToPar(ed.lowInd.toPar)})
+                                            </button>
+                                          ) : (
+                                            '—'
+                                          )}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3B: COURSE HISTORY, RECORDS & STATS */}
+      {recordTab === 'courses' && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+              Course History, Records &amp; Scoring Stats ({courseHistoryStats.length} Courses)
+            </h3>
+            <span className="text-[11px] text-slate-500">
+              Click any course row to view top 10 individual rounds at that venue
+            </span>
+          </div>
+          <div className="overflow-x-auto border border-slate-200 rounded-lg">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 text-slate-600 uppercase border-b">
+                <tr>
+                  <th className="py-2.5 px-3">Golf Course</th>
+                  <th className="py-2.5 px-2 text-center">Events</th>
+                  <th className="py-2.5 px-2 text-center">Rds.</th>
+                  <th className="py-2.5 px-2.5 text-center">Scoring Avg</th>
+                  <th className="py-2.5 px-2 text-center">Par or Better</th>
+                  <th className="py-2.5 px-3 text-center">Low Team 18</th>
+                  <th className="py-2.5 px-3">Low Individual 18</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {courseHistoryStats.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-6 text-center text-slate-500">
+                      No course scoring records logged yet.
+                    </td>
+                  </tr>
+                ) : (
+                  courseHistoryStats.map((crs) => {
+                    const isOpen = expandedCourseStatId === crs.id;
+                    return (
+                      <React.Fragment key={crs.id}>
+                        <tr
+                          onClick={() => setExpandedCourseStatId(isOpen ? '' : crs.id)}
+                          className={`cursor-pointer transition ${
+                            isOpen ? 'bg-emerald-50/70' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-slate-900">
+                              <span className="inline-block w-4 text-emerald-800 font-black">
+                                {isOpen ? '▾' : '▸'}
+                              </span>
+                              {crs.name}
+                            </div>
+                            {(crs.city || crs.par) && (
+                              <div className="text-[10px] text-slate-500 pl-4">
+                                {[
+                                  crs.city,
+                                  crs.par ? `Par ${crs.par}` : '',
+                                  crs.yardage ? `${crs.yardage} yds` : ''
+                                ]
+                                  .filter(Boolean)
+                                  .join(' • ')}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-semibold">
+                            {crs.eventsCount}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-semibold">
+                            {crs.roundsCount}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-center font-black text-emerald-900">
+                            {crs.avg !== null ? crs.avg.toFixed(2) : '—'}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-bold text-emerald-800">
+                            {crs.parOrBetter}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-bold">
+                            {crs.lowTeam18 ? (
+                              <span>
+                                <span
+                                  className={
+                                    crs.lowTeam18.toPar < 0
+                                      ? 'text-red-600 font-black'
+                                      : 'text-slate-900 font-extrabold'
+                                  }
+                                >
+                                  {crs.lowTeam18.strokes}
+                                </span>{' '}
+                                ({formatToPar(crs.lowTeam18.toPar)}) &bull; {crs.lowTeam18.season}
+                              </span>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {crs.lowInd ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  jumpToAthleteHistory(crs.lowInd.playerId);
+                                }}
+                                className="text-left hover:underline cursor-pointer"
+                              >
+                                <strong className="text-slate-900">{crs.lowInd.playerName}</strong>{' '}
+                                —{' '}
+                                <span
+                                  className={
+                                    crs.lowInd.toPar < 0
+                                      ? 'text-red-600 font-black'
+                                      : 'font-extrabold text-slate-800'
+                                  }
+                                >
+                                  {crs.lowInd.strokes} ({formatToPar(crs.lowInd.toPar)})
+                                </span>{' '}
+                                <span className="text-slate-500">&bull; {crs.lowInd.season}</span>
+                              </button>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                        </tr>
+                        {isOpen && crs.topRounds.length > 0 && (
+                          <tr className="bg-slate-50">
+                            <td colSpan={7} className="p-3">
+                              <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2">
+                                <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-950">
+                                  Top Individual Rounds at {crs.name}
+                                </div>
+                                <table className="w-full text-xs border-collapse">
+                                  <thead>
+                                    <tr className="border-b border-slate-200 text-[10px] uppercase text-slate-500">
+                                      <th className="py-1.5 px-2 text-left">Golfer</th>
+                                      <th className="py-1.5 px-2 text-center">Score</th>
+                                      <th className="py-1.5 px-2 text-center">vs Par</th>
+                                      <th className="py-1.5 px-2 text-center">Round</th>
+                                      <th className="py-1.5 px-2 text-left">Tournament</th>
+                                      <th className="py-1.5 px-2 text-center">Season</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {crs.topRounds.map((rd) => {
+                                      const diff = rd.strokes - rd.par;
+                                      const plr = playerMap[rd.playerId];
+                                      const trn = compMap[rd.tournamentId];
+                                      return (
+                                        <tr key={rd.id}>
+                                          <td className="py-1.5 px-2 font-bold text-slate-900">
+                                            {plr?.name || rd.playerId}
+                                          </td>
+                                          <td
+                                            className={`py-1.5 px-2 text-center font-black ${
+                                              diff < 0 ? 'text-red-600' : 'text-slate-900'
+                                            }`}
+                                          >
+                                            {rd.strokes}
+                                          </td>
+                                          <td
+                                            className={`py-1.5 px-2 text-center font-bold ${
+                                              diff < 0 ? 'text-red-600' : 'text-slate-600'
+                                            }`}
+                                          >
+                                            {formatToPar(diff)}
+                                          </td>
+                                          <td className="py-1.5 px-2 text-center text-slate-600">
+                                            Rd {rd.roundNum}
+                                          </td>
+                                          <td className="py-1.5 px-2 text-slate-700">
+                                            {trn?.name || rd.tournamentId}
+                                          </td>
+                                          <td className="py-1.5 px-2 text-center text-slate-600">
+                                            {rd.season}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })
                 )}
               </tbody>
             </table>
