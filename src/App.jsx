@@ -4874,11 +4874,7 @@ function TournamentIngestionSection({
         const primaryMatchedId =
           matchedRoundMap[1] || Object.values(matchedRoundMap)[0] || '';
         const hasRoundCourses = Object.keys(matchedRoundMap).length > 0;
-        if (
-          activeTournament &&
-          ((primaryMatchedId && activeTournament.courseId !== primaryMatchedId) ||
-            hasRoundCourses)
-        ) {
+        if (activeTournament && (primaryMatchedId || hasRoundCourses)) {
           await onSaveComp?.({
             ...activeTournament,
             courseId: primaryMatchedId || activeTournament.courseId,
