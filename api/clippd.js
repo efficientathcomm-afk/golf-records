@@ -362,8 +362,13 @@ export default async function handler(req, res) {
             cRec.holes.length === 18 &&
             cRec.holes.every((h, idx) => Number(h.par) === derivedPars[idx]);
 
+          // Prefer a course entry tagged with this exact rNum first, then match by 18-hole par signature
           const roundCourse =
             (rCourseId && coursesById[rCourseId]) ||
+            (rExplicitCourseName &&
+              roundCandidates.find(
+                (c) => c.courseName.toLowerCase() === rExplicitCourseName.toLowerCase()
+              )) ||
             (rExplicitCourseName &&
               allParsedCourses.find(
                 (c) => c.courseName.toLowerCase() === rExplicitCourseName.toLowerCase()
@@ -371,7 +376,20 @@ export default async function handler(req, res) {
             (derivedPars && roundCandidates.find(matchesPars)) ||
             (derivedPars && allParsedCourses.find(matchesPars)) ||
             (roundCandidates.length === 1 ? roundCandidates[0] : null) ||
-            null;
+            (roundCandidates.length > 1
+              ? roundCandidates.find((c) =>
+                  Object.values(gettysburgCourseByRound).some(
+                    (prev) => prev.courseName.toLowerCase() === c.courseName.toLowerCase()
+                  )
+                ) || roundCandidates[0]
+              : null) ||
+            (allParsedCourses.length > 0
+              ? allParsedCourses.find((c) =>
+                  Object.values(gettysburgCourseByRound).some(
+                    (prev) => prev.courseName.toLowerCase() === c.courseName.toLowerCase()
+                  )
+                ) || allParsedCourses[0]
+              : null);
 
           const resolvedCourseName =
             rExplicitCourseName || roundCourse?.courseName || detectedCourseName || '';
