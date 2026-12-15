@@ -609,6 +609,7 @@ export default function App() {
   const [statusBanner, setStatusBanner] = useState('');
   const [globalSearch, setGlobalSearch] = useState('');
   const [inspectedAthlete, setInspectedAthlete] = useState(null);
+  const [recordBookFocus, setRecordBookFocus] = useState(null);
 
   // --- CORE DATA STORES ---
   const [seasons, setSeasons] = useState(INITIAL_SEASONS);
@@ -1772,10 +1773,11 @@ export default function App() {
                       key={a.id}
                       type="button"
                       onClick={() => {
-                        setInspectedAthlete(a);
+                        setRecordBookFocus({ athleteId: a.id, nonce: Date.now() });
+                        setActivePillar('records');
                         setGlobalSearch('');
                       }}
-                      className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs last:border-none hover:bg-emerald-50"
+                      className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs last:border-none hover:bg-emerald-50 cursor-pointer"
                     >
                       <div>
                         <div className="font-bold text-emerald-950">{a.name}</div>
@@ -2067,6 +2069,7 @@ export default function App() {
             genderRoster={genderRoster}
             tournaments={tournaments}
             allGenderRounds={allGenderRounds}
+            focusAthlete={recordBookFocus}
           />
         )}
       </main>
@@ -8584,7 +8587,8 @@ function RecordBookSection({
   gender,
   genderRoster,
   tournaments,
-  allGenderRounds
+  allGenderRounds,
+  focusAthlete
 }) {
   const [recordTab, setRecordTab] = useState('lowRounds'); // 'lowRounds' | 'tournaments' | 'series' | 'wins' | 'aces' | 'athlete'
   const [formatFilter, setFormatFilter] = useState('18'); // '18' | '36' | '54' | '72'
@@ -8592,6 +8596,14 @@ function RecordBookSection({
   const [classScope, setClassScope] = useState('ALL'); // 'ALL' | 'FR'
   const [selectedAthleteId, setSelectedAthleteId] = useState(genderRoster[0]?.id || '');
   const [athleteLookupQuery, setAthleteLookupQuery] = useState('');
+
+  useEffect(() => {
+    if (focusAthlete?.athleteId) {
+      setSelectedAthleteId(focusAthlete.athleteId);
+      setAthleteLookupQuery('');
+      setRecordTab('athlete');
+    }
+  }, [focusAthlete]);
 
   useEffect(() => {
     if (genderRoster.length > 0 && !genderRoster.some((p) => p.id === selectedAthleteId)) {
