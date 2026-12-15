@@ -1528,6 +1528,10 @@ export default function App() {
 
       if (row.status === 'OK' && (!finalStrokes || Number.isNaN(finalStrokes))) return;
 
+      const matchedRowCourse = row.courseName
+        ? findMatchingCourse(courses, row.courseName)
+        : null;
+
       builtRounds.push({
         id: `rd_${gender.toLowerCase()}_${tournamentId}_r${rNum}_${pid}_${Date.now()}_${idx}`,
         gender,
@@ -1537,6 +1541,8 @@ export default function App() {
         playerId: pid,
         roundNum: rNum,
         roundDate: inferredRoundDate,
+        courseId: matchedRowCourse?.id || '',
+        courseName: matchedRowCourse?.name || row.courseName || '',
         strokes: finalStrokes,
         par: Number(row.par) || 72,
         squad,
@@ -7660,7 +7666,10 @@ function EventScorecardsSection({
                                         ).length;
                                         const rdToPar = rd.strokes - rd.par;
                                         const rdFullCourseName =
-                                          roundCourseObjs[rd.roundNum]?.name || '';
+                                          roundCourseObjs[rd.roundNum]?.name ||
+                                          rd.courseName ||
+                                          courseMap[rd.courseId]?.name ||
+                                          '';
 
                                         return (
                                           <div
