@@ -690,7 +690,20 @@ export default function App() {
       if (cloudRounds.length > 0) setRounds(cloudRounds);
       if (cloudSeries.length > 0) setEventSeries(cloudSeries);
       if (cloudSeasons.length > 0) {
-        setSeasons(cloudSeasons.sort((a, b) => b.seasonId.localeCompare(a.seasonId)));
+        const mergedSeasonMap = new Map();
+        [...INITIAL_SEASONS, ...cloudSeasons].forEach((s) => {
+          if (s?.seasonId) {
+            mergedSeasonMap.set(s.seasonId, {
+              seasonId: s.seasonId,
+              label: s.label || s.seasonId
+            });
+          }
+        });
+        setSeasons(
+          Array.from(mergedSeasonMap.values()).sort((a, b) =>
+            b.seasonId.localeCompare(a.seasonId)
+          )
+        );
       }
 
       const totalCloudDocs =
@@ -759,6 +772,25 @@ export default function App() {
   };
 
   // --- STRICT GENDER-PARTITIONED DERIVATIONS ---
+  const availableSeasons = useMemo(() => {
+    const map = new Map();
+    seasons.forEach((s) => {
+      if (s?.seasonId) map.set(s.seasonId, { seasonId: s.seasonId, label: s.label || s.seasonId });
+    });
+    tournaments.forEach((t) => {
+      if (t?.season && !map.has(t.season)) map.set(t.season, { seasonId: t.season, label: t.season });
+    });
+    rounds.forEach((r) => {
+      if (r?.season && !map.has(r.season)) map.set(r.season, { seasonId: r.season, label: r.season });
+    });
+    roster.forEach((p) => {
+      (p?.seasons || []).forEach((sid) => {
+        if (sid && !map.has(sid)) map.set(sid, { seasonId: sid, label: sid });
+      });
+    });
+    return Array.from(map.values()).sort((a, b) => b.seasonId.localeCompare(a.seasonId));
+  }, [seasons, tournaments, rounds, roster]);
+
   const genderRoster = useMemo(() => {
     return roster
       .filter((p) => p.gender === gender)
@@ -2337,7 +2369,7 @@ export default function App() {
         {activePillar === 'home' ? (
           <FivePillarLandingPage
             gender={gender}
-            seasons={seasons}
+            seasons={availableSeasons}
             selectedSeason={selectedSeason}
             setSelectedSeason={setSelectedSeason}
             termFilter={termFilter}
@@ -2354,7 +2386,7 @@ export default function App() {
         ) : activePillar === 'master' ? (
           <MasterDataSection
             gender={gender}
-            seasons={seasons}
+            seasons={availableSeasons}
             selectedSeason={selectedSeason}
             setSelectedSeason={setSelectedSeason}
             seasonRoster={seasonRoster}
