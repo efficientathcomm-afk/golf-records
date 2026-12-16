@@ -202,6 +202,7 @@ export default async function handler(req, res) {
 
     const entries = [];
     const seenKeys = new Set();
+    const roundCourseVotes = {};
     const gettysburgCourseByRound = {};
     let teamPlace = '';
     let bTeamPlace = '';
@@ -394,15 +395,21 @@ export default async function handler(req, res) {
           const resolvedCourseName =
             rExplicitCourseName || roundCourse?.courseName || detectedCourseName || '';
 
-          if (resolvedCourseName && !gettysburgCourseByRound[rNum]) {
-            gettysburgCourseByRound[rNum] = {
-              roundNum: rNum,
-              courseName: resolvedCourseName,
-              city: detectedCourseCity,
-              par: roundCourse?.totalPar || Number(parArray[rIdx]) || 72,
-              yardage: roundCourse?.totalYards || 0,
-              holes: roundCourse?.holes?.length === 18 ? roundCourse.holes : []
-            };
+          if (resolvedCourseName) {
+            if (!roundCourseVotes[rNum]) roundCourseVotes[rNum] = {};
+            const voteKey = resolvedCourseName.toLowerCase();
+            if (!roundCourseVotes[rNum][voteKey]) {
+              roundCourseVotes[rNum][voteKey] = {
+                count: 0,
+                courseName: resolvedCourseName,
+                courseRecord: roundCourse || null,
+                fallbackPar: Number(parArray[rIdx]) || 72
+              };
+            }
+            roundCourseVotes[rNum][voteKey].count += 1;
+            if (roundCourse && !roundCourseVotes[rNum][voteKey].courseRecord) {
+              roundCourseVotes[rNum][voteKey].courseRecord = roundCourse;
+            }
           }
 
           const activeTemplate =
@@ -475,6 +482,41 @@ export default async function handler(req, res) {
     };
 
     candidateObjects.forEach(inspectNode);
+
+    // Determine majority consensus course per round so one player's par/metadata quirk never splits a round across two courses
+    const consensusCourseByRound = {};
+    Object.entries(roundCourseVotes).forEach(([rKey, votesMap]) => {
+      const rNum = Number(rKey);
+      const sortedVotes = Object.values(votesMap).sort((a, b) => b.count - a.count);
+      const winner = sortedVotes[0];
+      if (winner) {
+        consensusCourseByRound[rNum] = winner;
+        gettysburgCourseByRound[rNum] = {
+          roundNum: rNum,
+          courseName: winner.courseName,
+          city: detectedCourseCity,
+          par: winner.courseRecord?.totalPar || winner.fallbackPar || 72,
+          yardage: winner.courseRecord?.totalYards || 0,
+          holes: winner.courseRecord?.holes?.length === 18 ? winner.courseRecord.holes : []
+        };
+      }
+    });
+
+    // Apply the consensus course & yardages uniformly to every Gettysburg entry in that round
+    entries.forEach((entry) => {
+      const consensus = consensusCourseByRound[entry.roundNum];
+      if (!consensus) return;
+      entry.courseName = consensus.courseName;
+      const cHoles = consensus.courseRecord?.holes;
+      if (Array.isArray(cHoles) && cHoles.length === 18 && Array.isArray(entry.holes) && entry.holes.length === 18) {
+        entry.holes = entry.holes.map((h, idx) => ({
+          ...h,
+          par: Number(cHoles[idx]?.par) || h.par,
+          yards: Number(cHoles[idx]?.yards) || h.yards
+        }));
+        entry.par = entry.holes.reduce((s, h) => s + (Number(h.par) || 4), 0);
+      }
+    });
 
     // Build final roundCoursesList prioritizing the actual courses Gettysburg played in each round
     const allRoundNums = Array.from(
