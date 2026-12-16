@@ -8598,7 +8598,8 @@ function RecordBookSection({
   allGenderRounds,
   focusAthlete
 }) {
-  const [recordTab, setRecordTab] = useState('lowRounds'); // 'lowRounds' | 'tournaments' | 'series' | 'courses' | 'wins' | 'aces' | 'athlete'
+  const [recordTab, setRecordTab] = useState('lowRounds'); // 'lowRounds' | 'milestones' | 'tournaments' | 'series' | 'courses' | 'wins' | 'aces' | 'athlete'
+  const [milestoneScope, setMilestoneScope] = useState('career'); // 'career' | 'season'
   const [formatFilter, setFormatFilter] = useState('18'); // '18' | '36' | '54' | '72'
   const [parFilter, setParFilter] = useState('ALL'); // 'ALL' | '70' | '71' | '72'
   const [classScope, setClassScope] = useState('ALL'); // 'ALL' | 'FR'
@@ -9054,6 +9055,101 @@ function RecordBookSection({
     return { teamWins, medallistWins };
   }, [genderComps, tournamentEntries]);
 
+  // 4B. Career & Single-Season Milestone Leaderboards (Wins, Top 5s, Top 10s, Par or Better, Under Par)
+  const milestoneLeaderboards = useMemo(() => {
+    const parseFinishRank = (raw) => {
+      const m = String(raw || '').trim().match(/^(?:T-?)?(\d+)/i);
+      return m ? Number(m[1]) : null;
+    };
+
+    const buckets = {};
+    const ensureBucket = (playerId, season = '') => {
+      const plr = playerMap[playerId];
+      const key = milestoneScope === 'career' ? playerId : `${playerId}__${season}`;
+      if (!buckets[key]) {
+        buckets[key] = {
+          key,
+          playerId,
+          playerName: plr?.name || playerId,
+          season: milestoneScope === 'career' ? '' : season,
+          seasonsSet: new Set(),
+          classYear:
+            milestoneScope === 'season'
+              ? plr?.seasonMeta?.[season]?.classYear || plr?.classYear || '—'
+              : plr?.classYear || '—',
+          wins: 0,
+          top5: 0,
+          top10: 0,
+          parOrBetter: 0,
+          underPar: 0,
+          rounds: 0,
+          events: 0
+        };
+      }
+      if (season) buckets[key].seasonsSet.add(season);
+      return buckets[key];
+    };
+
+    dedupedAllRounds.forEach((r) => {
+      const b = ensureBucket(r.playerId, r.season || '');
+      b.rounds += 1;
+      if (r.strokes <= r.par) b.parOrBetter += 1;
+      if (r.strokes < r.par) b.underPar += 1;
+    });
+
+    tournamentEntries.forEach((ev) => {
+      const b = ensureBucket(ev.playerId, ev.season || '');
+      b.events += 1;
+      const rk = parseFinishRank(ev.finishPos);
+      if (rk === 1) b.wins += 1;
+      if (rk !== null && rk <= 5) b.top5 += 1;
+      if (rk !== null && rk <= 10) b.top10 += 1;
+    });
+
+    const allRows = Object.values(buckets).map((b) => ({
+      ...b,
+      seasonsLabel:
+        milestoneScope === 'career'
+          ? Array.from(b.seasonsSet).sort().join(', ') || '—'
+          : b.season || '—'
+    }));
+
+    const buildRankedBoard = (metricKey) => {
+      const filtered = allRows
+        .filter((r) => r[metricKey] > 0)
+        .sort(
+          (a, b) =>
+            b[metricKey] - a[metricKey] ||
+            a.rounds - b.rounds ||
+            a.playerName.localeCompare(b.playerName)
+        )
+        .slice(0, 15);
+
+      let rank = 1;
+      return filtered.map((item, idx) => {
+        if (idx > 0 && item[metricKey] !== filtered[idx - 1][metricKey]) {
+          rank = idx + 1;
+        }
+        const prevSame = idx > 0 && item[metricKey] === filtered[idx - 1][metricKey];
+        const nextSame =
+          idx < filtered.length - 1 && item[metricKey] === filtered[idx + 1][metricKey];
+        return {
+          ...item,
+          value: item[metricKey],
+          rankDisplay: prevSame || nextSame ? `T-#${rank}` : `#${rank}`
+        };
+      });
+    };
+
+    return {
+      wins: buildRankedBoard('wins'),
+      top5: buildRankedBoard('top5'),
+      top10: buildRankedBoard('top10'),
+      parOrBetter: buildRankedBoard('parOrBetter'),
+      underPar: buildRankedBoard('underPar')
+    };
+  }, [milestoneScope, dedupedAllRounds, tournamentEntries, playerMap]);
+
   // 5. Verified Holes-in-One Registry
   const holesInOne = useMemo(() => {
     const aces = [];
@@ -9167,6 +9263,7 @@ function RecordBookSection({
         <div className="flex flex-wrap gap-2 pt-3 border-t border-slate-100">
           {[
             { id: 'lowRounds', label: 'Low Scores (18/36/54/72)', icon: TrendingDown },
+            { id: 'milestones', label: 'Career & Season Milestones', icon: Award },
             { id: 'tournaments', label: `All-Time Results (${allTimeTournamentLedger.length})`, icon: Calendar },
             { id: 'series', label: `Tournament Series (${seriesSummaries.length})`, icon: Layers },
             { id: 'courses', label: `Course Records (${courseHistoryStats.length})`, icon: MapPin },
@@ -9337,6 +9434,146 @@ function RecordBookSection({
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 1B: CAREER & SINGLE-SEASON MILESTONE LEADERBOARDS */}
+      {recordTab === 'milestones' && (
+        <div className="space-y-5">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-emerald-950">
+                {milestoneScope === 'career'
+                  ? 'All-Time Career Milestone Leaderboards'
+                  : 'Single-Season Milestone Leaderboards'}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Ranked leaders for tournament wins, top-5 &amp; top-10 finishes, rounds at par or better, and rounds under par.
+              </p>
+            </div>
+
+            <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-slate-50">
+              <button
+                type="button"
+                onClick={() => setMilestoneScope('career')}
+                className={`px-3.5 py-1.5 text-xs font-extrabold cursor-pointer transition ${
+                  milestoneScope === 'career'
+                    ? 'bg-emerald-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                All-Time Career
+              </button>
+              <button
+                type="button"
+                onClick={() => setMilestoneScope('season')}
+                className={`px-3.5 py-1.5 text-xs font-extrabold cursor-pointer transition ${
+                  milestoneScope === 'season'
+                    ? 'bg-emerald-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                Single-Season
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {[
+              {
+                key: 'wins',
+                title: 'Most Individual Tournament Wins',
+                unitLabel: 'Wins',
+                rows: milestoneLeaderboards.wins,
+                emptyText: 'No individual tournament wins recorded yet.'
+              },
+              {
+                key: 'top5',
+                title: 'Most Top-5 Finishes',
+                unitLabel: 'Top 5s',
+                rows: milestoneLeaderboards.top5,
+                emptyText: 'No Top-5 finishes recorded yet.'
+              },
+              {
+                key: 'top10',
+                title: 'Most Top-10 Finishes',
+                unitLabel: 'Top 10s',
+                rows: milestoneLeaderboards.top10,
+                emptyText: 'No Top-10 finishes recorded yet.'
+              },
+              {
+                key: 'parOrBetter',
+                title: 'Most Rounds at Par or Better',
+                unitLabel: 'Par/Btr',
+                rows: milestoneLeaderboards.parOrBetter,
+                emptyText: 'No rounds at par or better recorded yet.'
+              },
+              {
+                key: 'underPar',
+                title: 'Most Rounds Under Par',
+                unitLabel: 'Under Par',
+                rows: milestoneLeaderboards.underPar,
+                emptyText: 'No sub-par rounds recorded yet.'
+              }
+            ].map((board) => (
+              <div
+                key={board.key}
+                className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-emerald-900">
+                    {board.title}
+                  </h4>
+                  <span className="text-[10px] font-bold uppercase text-slate-400">
+                    {milestoneScope === 'career' ? 'Career Total' : 'Single Season'}
+                  </span>
+                </div>
+
+                {board.rows.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-3">{board.emptyText}</p>
+                ) : (
+                  <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50 text-slate-600 uppercase border-b">
+                        <tr>
+                          <th className="py-2 px-2.5 text-center">Rank</th>
+                          <th className="py-2 px-3">Student-Athlete</th>
+                          <th className="py-2 px-2.5 text-center">
+                            {milestoneScope === 'career' ? 'Seasons' : 'Season'}
+                          </th>
+                          <th className="py-2 px-2.5 text-center">{board.unitLabel}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {board.rows.map((row) => (
+                          <tr key={row.key} className="hover:bg-slate-50">
+                            <td className="py-2 px-2.5 text-center font-extrabold text-slate-500 whitespace-nowrap">
+                              {row.rankDisplay}
+                            </td>
+                            <td className="py-2 px-3">
+                              <button
+                                type="button"
+                                onClick={() => jumpToAthleteHistory(row.playerId)}
+                                className="font-bold text-emerald-950 hover:text-emerald-700 hover:underline cursor-pointer text-left"
+                              >
+                                {row.playerName}
+                              </button>
+                            </td>
+                            <td className="py-2 px-2.5 text-center text-slate-600">
+                              {row.seasonsLabel}
+                            </td>
+                            <td className="py-2 px-2.5 text-center font-black text-emerald-900">
+                              {row.value}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </div>
       )}
