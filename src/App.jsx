@@ -10325,7 +10325,13 @@ function RecordBookSection({
         season: e.season,
         date: e.tournament?.startDate || '',
         score: `${e.totalStrokes} (${formatToPar(e.toPar)})`
-      }));
+      }))
+      .sort(
+        (a, b) =>
+          String(b.date || '').localeCompare(String(a.date || '')) ||
+          String(b.season || '').localeCompare(String(a.season || '')) ||
+          a.winner.localeCompare(b.winner)
+      );
 
     return { teamWins, medallistWins };
   }, [genderComps, tournamentEntries]);
