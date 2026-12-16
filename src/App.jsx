@@ -338,15 +338,21 @@ function normalizeCourseKey(str) {
 }
 
 function findMatchingCourse(coursesList, rawCourseName) {
-  const normTarget = normalizeCourseKey(rawCourseName);
+  const rawStr = String(rawCourseName || '').trim();
+  const normTarget = normalizeCourseKey(rawStr);
   if (!normTarget || !Array.isArray(coursesList)) return null;
 
   const exact = coursesList.find((c) => normalizeCourseKey(c.name) === normTarget);
   if (exact) return exact;
 
+  // Do not let a generic resort name (e.g. "Kingsmill Resort") swallow specific sub-courses ("Kingsmill Resort - River Course")
+  const hasSubCourseDash = /\s+-\s+/.test(rawStr);
   const contains = coursesList.find((c) => {
-    const normC = normalizeCourseKey(c.name);
-    return normC && (normC.includes(normTarget) || normTarget.includes(normC));
+    const cRaw = String(c.name || '').trim();
+    const normC = normalizeCourseKey(cRaw);
+    if (!normC) return false;
+    if (hasSubCourseDash !== /\s+-\s+/.test(cRaw)) return false;
+    return normC.includes(normTarget) || normTarget.includes(normC);
   });
   if (contains) return contains;
 
