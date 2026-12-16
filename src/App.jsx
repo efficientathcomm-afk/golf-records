@@ -1090,6 +1090,360 @@ export default function App() {
     setStatusBanner('Student-athlete removed from roster.');
   };
 
+  // Historical Google Sheets Bulk Commit (TournData + PlayerData across multiple seasons)
+  const commitHistoricalBulkImport = async ({
+    parsedTournaments,
+    parsedPlayers,
+    newCoursesToCreate = []
+  }) => {
+    if (
+      (!parsedTournaments || parsedTournaments.length === 0) &&
+      (!parsedPlayers || parsedPlayers.length === 0)
+    ) {
+      return { tournamentsCount: 0, roundsCount: 0, seasonsCount: 0 };
+    }
+
+    // 1. Auto-create any new academic seasons detected
+    const detectedSeasonIds = Array.from(
+      new Set([
+        ...(parsedTournaments || []).map((t) => t.season).filter(Boolean),
+        ...(parsedPlayers || []).map((p) => p.season).filter(Boolean)
+      ])
+    );
+    const nextSeasons = [...seasons];
+    const seasonsToSave = [];
+    detectedSeasonIds.forEach((sid) => {
+      if (!nextSeasons.some((s) => s.seasonId === sid)) {
+        const createdSeason = { seasonId: sid, label: sid };
+        nextSeasons.push(createdSeason);
+        seasonsToSave.push(createdSeason);
+      }
+    });
+    if (seasonsToSave.length > 0) {
+      nextSeasons.sort((a, b) => b.seasonId.localeCompare(a.seasonId));
+      setSeasons(nextSeasons);
+    }
+
+    // 2. Auto-create any confirmed new courses from the import
+    const nextCourses = [...courses];
+    const coursesToSave = [];
+    for (const nc of newCoursesToCreate) {
+      if (!nc.name?.trim()) continue;
+      const existing = findMatchingCourse(nextCourses, nc.name.trim());
+      if (!existing) {
+        const cId = slugifyId('crs', `${nc.name}_${Date.now()}_${coursesToSave.length}`);
+        const createdCourse = {
+          id: cId,
+          name: nc.name.trim(),
+          city: (nc.city || '').trim(),
+          menPar: gender === 'M' ? Number(nc.par) || 72 : 72,
+          menYardage: gender === 'M' ? Number(nc.yardage) || 0 : 0,
+          womenPar: gender === 'W' ? Number(nc.par) || 72 : 72,
+          womenYardage: gender === 'W' ? Number(nc.yardage) || 0 : 0,
+          menHoles: [],
+          womenHoles: []
+        };
+        nextCourses.push(createdCourse);
+        coursesToSave.push(createdCourse);
+      }
+    }
+    if (coursesToSave.length > 0) {
+      setCourses(nextCourses);
+    }
+
+    // 3. Resolve & create/update Canonical Event Series & Tournaments
+    const nextSeries = [...eventSeries];
+    const seriesToSaveMap = new Map();
+    const ensureSeriesLocal = (rawTitle) => {
+      const cTitle = canonicalizeEventTitle(rawTitle);
+      const norm = normalizePersonKey(cTitle);
+      let found = nextSeries.find(
+        (s) =>
+          s.gender === gender &&
+          [s.title, ...(s.aliases || [])].map(normalizePersonKey).includes(norm)
+      );
+      if (!found) {
+        found = nextSeries.find((s) => {
+          if (s.gender !== gender) return false;
+          const sNorm = normalizePersonKey(s.title);
+          return levenshtein(norm, sNorm) <= 3 || sNorm.includes(norm) || norm.includes(sNorm);
+        });
+      }
+      if (found) {
+        if (!(found.aliases || []).includes(rawTitle)) {
+          found = { ...found, aliases: Array.from(new Set([...(found.aliases || []), rawTitle])) };
+          const idx = nextSeries.findIndex((s) => s.id === found.id);
+          if (idx >= 0) nextSeries[idx] = found;
+          seriesToSaveMap.set(found.id, found);
+        }
+        return found;
+      }
+      const createdSeries = {
+        id: slugifyId(`series_${gender.toLowerCase()}`, `${cTitle}_${Date.now()}_${nextSeries.length}`),
+        gender,
+        title: cTitle || rawTitle,
+        aliases: [rawTitle]
+      };
+      nextSeries.push(createdSeries);
+      seriesToSaveMap.set(createdSeries.id, createdSeries);
+      return createdSeries;
+    };
+
+    const nextTournaments = [...tournaments];
+    const tournamentsToSaveMap = new Map();
+    const eventKeyToTournament = new Map();
+
+    // Combine tournament definitions from TournData + any extra events present only in PlayerData
+    const combinedEventSkeletons = new Map();
+    (parsedTournaments || []).forEach((pt) => {
+      combinedEventSkeletons.set(pt.eventKey, { ...pt });
+    });
+    (parsedPlayers || []).forEach((pp) => {
+      if (!combinedEventSkeletons.has(pp.eventKey)) {
+        combinedEventSkeletons.set(pp.eventKey, {
+          eventKey: pp.eventKey,
+          season: pp.season,
+          startDate: pp.startDate,
+          name: pp.tournamentName,
+          courseName: pp.courseName,
+          par: pp.par,
+          yardage: pp.yardage,
+          city: pp.city,
+          totalRounds: pp.totalRounds || 1,
+          teamPlace: '',
+          bTeamPlace: '',
+          cTeamPlace: '',
+          totalTeams: 0,
+          isIndOnly: true
+        });
+      }
+    });
+
+    let trnCounter = 0;
+    for (const [evKey, skel] of combinedEventSkeletons.entries()) {
+      const series = ensureSeriesLocal(skel.name);
+      const matchedCourse = skel.courseName ? findMatchingCourse(nextCourses, skel.courseName) : null;
+      const term = inferTermFromDate(skel.startDate);
+      const maxPlayerRounds = (parsedPlayers || [])
+        .filter((p) => p.eventKey === evKey)
+        .reduce((m, p) => Math.max(m, (p.roundScores || []).length), 0);
+      const totalRds = Math.max(Number(skel.totalRounds) || 1, maxPlayerRounds || 1);
+
+      const existingIdx = nextTournaments.findIndex(
+        (t) =>
+          t.gender === gender &&
+          t.season === skel.season &&
+          (t.startDate || '') === (skel.startDate || '') &&
+          (t.canonicalEventId === series.id ||
+            normalizePersonKey(t.name) === normalizePersonKey(skel.name))
+      );
+
+      const baseExisting = existingIdx >= 0 ? nextTournaments[existingIdx] : null;
+      const trnId =
+        baseExisting?.id ||
+        slugifyId(
+          `trn_${gender.toLowerCase()}`,
+          `${skel.season}_${skel.name}_${Date.now()}_${trnCounter++}`
+        );
+
+      const mergedTrn = {
+        ...(baseExisting || {}),
+        id: trnId,
+        gender,
+        season: skel.season,
+        term,
+        name: skel.name,
+        startDate: skel.startDate || baseExisting?.startDate || '',
+        endDate: baseExisting?.endDate || skel.startDate || '',
+        totalRounds: totalRds,
+        courseId: matchedCourse?.id || baseExisting?.courseId || '',
+        venue: skel.courseName || baseExisting?.venue || '',
+        isConference:
+          Boolean(baseExisting?.isConference) || /centennial/i.test(skel.name),
+        isPostseason:
+          Boolean(baseExisting?.isPostseason) ||
+          /(championship|regional|ncaa)/i.test(skel.name),
+        format: 'stroke',
+        teamPlace: skel.teamPlace || baseExisting?.teamPlace || '',
+        bTeamPlace: skel.bTeamPlace || baseExisting?.bTeamPlace || '',
+        cTeamPlace: skel.cTeamPlace || baseExisting?.cTeamPlace || '',
+        totalTeams: Number(skel.totalTeams) || baseExisting?.totalTeams || 0,
+        canonicalEventId: series.id,
+        canonicalEventTitle: series.title
+      };
+
+      if (existingIdx >= 0) nextTournaments[existingIdx] = mergedTrn;
+      else nextTournaments.push(mergedTrn);
+      tournamentsToSaveMap.set(trnId, mergedTrn);
+      eventKeyToTournament.set(evKey, { tournament: mergedTrn, skeleton: skel, matchedCourse });
+    }
+
+    if (seriesToSaveMap.size > 0) setEventSeries(nextSeries);
+    if (tournamentsToSaveMap.size > 0) setTournaments(nextTournaments);
+
+    // 4. Resolve & create/update Cross-Season Golfer Profiles
+    const nextRoster = [...roster];
+    const rosterToSaveMap = new Map();
+    const playerKeyToId = new Map();
+
+    (parsedPlayers || []).forEach((pp, pIdx) => {
+      const cleanName = String(pp.playerName || '').trim().replace(/\s+/g, ' ');
+      if (!cleanName) return;
+      const norm = normalizePersonKey(cleanName);
+      let existingIdx = pp.linkToAthleteId
+        ? nextRoster.findIndex((r) => r.id === pp.linkToAthleteId)
+        : nextRoster.findIndex(
+            (r) =>
+              r.gender === gender &&
+              [r.name, ...(r.aliases || [])].map(normalizePersonKey).includes(norm)
+          );
+
+      if (existingIdx >= 0) {
+        const existing = nextRoster[existingIdx];
+        const updatedSeasons = Array.from(
+          new Set([...(existing.seasons || []), pp.season].filter(Boolean))
+        ).sort();
+        const updatedMeta = { ...(existing.seasonMeta || {}) };
+        if (pp.season && pp.classYear) {
+          updatedMeta[pp.season] = { classYear: pp.classYear };
+        }
+        const updatedAthlete = {
+          ...existing,
+          classYear: pp.classYear || existing.classYear || '',
+          seasons: updatedSeasons,
+          seasonMeta: updatedMeta,
+          aliases: Array.from(
+            new Set([...(existing.aliases || []), ...generateAliases(cleanName)])
+          )
+        };
+        nextRoster[existingIdx] = updatedAthlete;
+        rosterToSaveMap.set(updatedAthlete.id, updatedAthlete);
+        playerKeyToId.set(`${pp.season}__${norm}`, updatedAthlete.id);
+      } else {
+        const newId = slugifyId(
+          `plr_${gender.toLowerCase()}`,
+          `${cleanName}_${Date.now()}_${pIdx}`
+        );
+        const createdAthlete = {
+          id: newId,
+          gender,
+          name: cleanName,
+          classYear: pp.classYear || '',
+          hometown: '',
+          highSchool: '',
+          major: '',
+          pronunciation: '',
+          seasons: pp.season ? [pp.season] : [],
+          seasonMeta:
+            pp.season && pp.classYear ? { [pp.season]: { classYear: pp.classYear } } : {},
+          aliases: generateAliases(cleanName),
+          active: true
+        };
+        nextRoster.push(createdAthlete);
+        rosterToSaveMap.set(newId, createdAthlete);
+        playerKeyToId.set(`${pp.season}__${norm}`, newId);
+      }
+    });
+
+    if (rosterToSaveMap.size > 0) setRoster(nextRoster);
+
+    // 5. Unroll PlayerData rows into individual golf_rounds + auto-calculate Count 4-of-5
+    const rawUnrolled = [];
+    (parsedPlayers || []).forEach((pp) => {
+      const evBundle = eventKeyToTournament.get(pp.eventKey);
+      const pid = playerKeyToId.get(`${pp.season}__${normalizePersonKey(pp.playerName)}`);
+      if (!evBundle || !pid) return;
+
+      const { tournament: trn, skeleton: skel, matchedCourse } = evBundle;
+      const coursePar =
+        Number(pp.par) ||
+        Number(skel.par) ||
+        (gender === 'M' ? matchedCourse?.menPar : matchedCourse?.womenPar) ||
+        72;
+
+      const eventPlayersCount = (parsedPlayers || []).filter(
+        (x) => x.eventKey === pp.eventKey
+      ).length;
+      const squad =
+        pp.squad ||
+        (!skel.isIndOnly && (Boolean(skel.teamPlace) || eventPlayersCount >= 4) ? 'A' : 'IND');
+      const role = squad === 'IND' ? 'ind' : 'team';
+
+      (pp.roundScores || []).forEach((rdItem) => {
+        rawUnrolled.push({
+          tournamentId: trn.id,
+          gender,
+          season: trn.season,
+          term: trn.term,
+          playerId: pid,
+          roundNum: rdItem.roundNum,
+          roundDate: trn.startDate || '',
+          courseId: matchedCourse?.id || '',
+          courseName: matchedCourse?.name || pp.courseName || skel.courseName || '',
+          strokes: rdItem.status === 'OK' ? Number(rdItem.strokes) : null,
+          par: coursePar,
+          squad,
+          role,
+          counted: false,
+          finishPos: pp.finishPos || '',
+          status: rdItem.status || 'OK',
+          holes: []
+        });
+      });
+    });
+
+    const withCounted = recalculateCount4Of5(rawUnrolled);
+    const importedTournamentIds = new Set(withCounted.map((r) => r.tournamentId));
+    const builtRoundDocs = withCounted.map((r, idx) => ({
+      ...r,
+      id: `rd_${gender.toLowerCase()}_${r.tournamentId}_r${r.roundNum}_${r.playerId}_${Date.now()}_${idx}`
+    }));
+
+    setRounds((prev) => [
+      ...prev.filter(
+        (existing) =>
+          !(existing.gender === gender && importedTournamentIds.has(existing.tournamentId))
+      ),
+      ...builtRoundDocs
+    ]);
+
+    if (db) {
+      try {
+        await ensureSignedIn();
+        const allWrites = [
+          ...seasonsToSave.map((s) => setDoc(doc(db, GOLF_COLLECTIONS.seasons, s.seasonId), s)),
+          ...coursesToSave.map((c) => setDoc(doc(db, GOLF_COLLECTIONS.courses, c.id), c)),
+          ...Array.from(seriesToSaveMap.values()).map((s) =>
+            setDoc(doc(db, GOLF_COLLECTIONS.eventSeries, s.id), s)
+          ),
+          ...Array.from(tournamentsToSaveMap.values()).map((t) =>
+            setDoc(doc(db, GOLF_COLLECTIONS.tournaments, t.id), t)
+          ),
+          ...Array.from(rosterToSaveMap.values()).map((p) =>
+            setDoc(doc(db, GOLF_COLLECTIONS.roster, p.id), p)
+          ),
+          ...builtRoundDocs.map((r) => setDoc(doc(db, GOLF_COLLECTIONS.rounds, r.id), r))
+        ];
+        for (let i = 0; i < allWrites.length; i += 150) {
+          await withTimeout(Promise.all(allWrites.slice(i, i + 150)), 20000);
+        }
+        setCloudStatus('synced');
+      } catch (err) {
+        setCloudStatus('error');
+        setCloudDetail(formatCloudError(err));
+      }
+    }
+
+    setStatusBanner(
+      `Historical Bulk Import complete: ${tournamentsToSaveMap.size} tournaments & ${builtRoundDocs.length} rounds across ${detectedSeasonIds.length} season(s).`
+    );
+    return {
+      tournamentsCount: tournamentsToSaveMap.size,
+      roundsCount: builtRoundDocs.length,
+      seasonsCount: detectedSeasonIds.length
+    };
+  };
+
   const ensureSeriesForTournament = async (rawName, overrideSeriesId = null) => {
     if (overrideSeriesId) {
       const found = eventSeries.find((s) => s.id === overrideSeriesId);
@@ -2037,6 +2391,7 @@ export default function App() {
             existingRounds={seasonRounds}
             allGenderRounds={allGenderRounds}
             onCommitTournament={commitIngestedTournament}
+            onCommitHistoricalBulk={commitHistoricalBulkImport}
             onSaveCourse={handleSaveCourse}
             onSaveComp={persistCompetitionItem}
             onDeleteRound={handleDeleteSingleRound}
@@ -2133,9 +2488,9 @@ function FivePillarLandingPage({
       id: 'ingest',
       step: 'PILLAR 2',
       title: 'Tournament & Round Ingestion',
-      subtitle: 'Clippd Smart Paste, 18-Hole Scorecards & A/B Squads',
+      subtitle: 'Clippd Smart Paste, 18-Hole Scorecards & Historical Bulk Import',
       description:
-        'Import Clippd expanded hole-by-hole scorecards or player leaderboards with automatic Count 4-of-5 team scoring, B-team support, and Hole-in-One detection.',
+        'Import Clippd expanded hole-by-hole scorecards, player leaderboards, or multi-season Google Sheets archives with automatic Count 4-of-5 team scoring.',
       icon: Upload,
       metric: `${seasonRounds.length} Rounds Ingested`,
       actionLabel: 'Open Tournament Ingestion'
@@ -4659,7 +5014,7 @@ function MasterDataSection({
 }
 
 // ============================================================================
-// 6. PILLAR 2: TOURNAMENT & ROUND INGESTION (CLIPPD / HOLE-BY-HOLE / A & B)
+// 6. PILLAR 2: TOURNAMENT & ROUND INGESTION (CLIPPD / HOLE-BY-HOLE / HISTORICAL)
 // ============================================================================
 function buildBlank18Holes(template, fallbackPar = 72) {
   if (Array.isArray(template) && template.length === 18) {
@@ -4716,6 +5071,7 @@ function TournamentIngestionSection({
   existingRounds,
   allGenderRounds = [],
   onCommitTournament,
+  onCommitHistoricalBulk,
   onSaveCourse,
   onSaveComp,
   onDeleteRound,
@@ -4724,7 +5080,7 @@ function TournamentIngestionSection({
 }) {
   const [selectedTournamentId, setSelectedTournamentId] = useState(seasonComps[0]?.id || '');
   const [targetRoundNum, setTargetRoundNum] = useState(1);
-  const [ingestMode, setIngestMode] = useState('clippd'); // 'clippd' | 'manual'
+  const [ingestMode, setIngestMode] = useState('clippd'); // 'clippd' | 'manual' | 'historical'
   const [clippdUrl, setClippdUrl] = useState('');
   const [clippdFetching, setClippdFetching] = useState(false);
   const [rawPaste, setRawPaste] = useState('');
@@ -4742,6 +5098,14 @@ function TournamentIngestionSection({
   const [missingCoursePrompt, setMissingCoursePrompt] = useState(null);
   const [savingMissingCourse, setSavingMissingCourse] = useState(false);
   const [pulledRoundCourses, setPulledRoundCourses] = useState([]);
+
+  // Historical Google Sheets Bulk Importer State (TournData + PlayerData)
+  const [histTournPaste, setHistTournPaste] = useState('');
+  const [histPlayerPaste, setHistPlayerPaste] = useState('');
+  const [histPreview, setHistPreview] = useState(null);
+  const [histCommitting, setHistCommitting] = useState(false);
+  const [histFeedback, setHistFeedback] = useState('');
+
   const [postCommitSummary, setPostCommitSummary] = useState(null);
 
   useEffect(() => {
@@ -4761,7 +5125,6 @@ function TournamentIngestionSection({
   const activeCourse = useMemo(() => {
     if (!activeTournament) return courses[0] || null;
 
-    // 1. Prefer matching by venue/course name if venue was specified on the schedule
     const venueRaw = String(activeTournament.venue || '').trim();
     const byId = courses.find((c) => c.id === activeTournament.courseId) || null;
 
@@ -4853,7 +5216,6 @@ function TournamentIngestionSection({
         setHoleTemplate(activeTemplateForCourse);
       }
 
-      // Inspect all round courses returned by Clippd (handles 1-course and 2+ course tournaments)
       const pulledCourseName = String(payload.courseName || '').trim();
       const rawRoundCourses =
         Array.isArray(payload.roundCourses) && payload.roundCourses.length > 0
@@ -4963,6 +5325,213 @@ function TournamentIngestionSection({
     } finally {
       setClippdFetching(false);
     }
+  }
+
+  // --- HISTORICAL GOOGLE SHEETS PARSER (TournData + PlayerData) ---
+  function handlePreviewHistoricalSheets() {
+    const tournLines = String(histTournPaste || '')
+      .replace(/\r/g, '')
+      .split('\n')
+      .filter((l) => l.trim().length > 0);
+    const playerLines = String(histPlayerPaste || '')
+      .replace(/\r/g, '')
+      .split('\n')
+      .filter((l) => l.trim().length > 0);
+
+    if (tournLines.length === 0 && playerLines.length === 0) {
+      setHistFeedback('Paste rows from TournData and/or PlayerData first.');
+      return;
+    }
+
+    const normalizeSeasonLabel = (raw) => {
+      const s = String(raw || '').trim();
+      const m = s.match(/^(\d{4})[-/](\d{2,4})$/);
+      if (!m) return s;
+      return `${m[1]}-${m[2].slice(-2)}`;
+    };
+
+    const buildEventKey = (season, isoDate, rawTournName) =>
+      `${season}__${isoDate || 'nodate'}__${normalizePersonKey(
+        canonicalizeEventTitle(rawTournName) || rawTournName
+      )}`;
+
+    // 1. Parse TournData: Season | Date | A/B? | Pl | #Tms | Tournament | Course | Par | Yards | City | State | Rds | Rd1..Rd4
+    const eventMap = new Map();
+    tournLines.forEach((line, idx) => {
+      const cols = line.split('\t').map((c) => c.trim());
+      if (idx === 0 && /^season$/i.test(cols[0] || '') && /^date$/i.test(cols[1] || '')) return;
+      const season = normalizeSeasonLabel(cols[0]);
+      const rawDate = cols[1] || '';
+      const squadFlag = (cols[2] || '').toUpperCase();
+      const place = cols[3] || '';
+      const numTeams = Number(cols[4]) || 0;
+      const tournName = cols[5] || '';
+      if (!season || !tournName) return;
+
+      const startDate = normalizeScheduleDate(rawDate, season);
+      const courseName = cols[6] || '';
+      const par = Number(cols[7]) || 0;
+      const yardage = Number(cols[8]) || 0;
+      const city = [cols[9], cols[10]].filter(Boolean).join(', ');
+      const rds = Number(cols[11]) || 1;
+      const rd1Raw = (cols[12] || '').trim().toLowerCase();
+      const isDnc = /^(dnc|dns|wd|dq)$/.test(rd1Raw);
+
+      const evKey = buildEventKey(season, startDate, tournName);
+      const existing = eventMap.get(evKey) || {
+        eventKey: evKey,
+        season,
+        startDate,
+        name: tournName,
+        courseName,
+        par,
+        yardage,
+        city,
+        totalRounds: rds,
+        teamPlace: '',
+        bTeamPlace: '',
+        cTeamPlace: '',
+        totalTeams: numTeams,
+        isIndOnly: true
+      };
+
+      if (!existing.courseName && courseName) existing.courseName = courseName;
+      if (!existing.par && par) existing.par = par;
+      if (!existing.yardage && yardage) existing.yardage = yardage;
+      if (!existing.city && city) existing.city = city;
+      if (numTeams > existing.totalTeams) existing.totalTeams = numTeams;
+
+      if (squadFlag === 'B') {
+        existing.bTeamPlace = place || existing.bTeamPlace;
+        if (!isDnc) existing.isIndOnly = false;
+      } else if (squadFlag === 'C') {
+        existing.cTeamPlace = place || existing.cTeamPlace;
+        if (!isDnc) existing.isIndOnly = false;
+      } else if (squadFlag === 'A' || (place && !isDnc)) {
+        existing.teamPlace = place || existing.teamPlace;
+        if (!isDnc) existing.isIndOnly = false;
+      }
+
+      eventMap.set(evKey, existing);
+    });
+
+    // 2. Parse PlayerData: Season | Date | Tournament | Course | Par | Yards | City | State | Rds | Pl | Player | Cl | Rd1..Rd4
+    const parsedPlayers = [];
+    playerLines.forEach((line, idx) => {
+      const cols = line.split('\t').map((c) => c.trim());
+      if (idx === 0 && /^season$/i.test(cols[0] || '') && /^date$/i.test(cols[1] || '')) return;
+      const season = normalizeSeasonLabel(cols[0]);
+      const rawDate = cols[1] || '';
+      const tournName = cols[2] || '';
+      const courseName = cols[3] || '';
+      const par = Number(cols[4]) || 0;
+      const yardage = Number(cols[5]) || 0;
+      const city = [cols[6], cols[7]].filter(Boolean).join(', ');
+      const rds = Number(cols[8]) || 1;
+      const finishPos = cols[9] || '';
+      const playerName = cols[10] || '';
+      const classYear = cols[11] || '';
+      if (!season || !tournName || !playerName) return;
+
+      const startDate = normalizeScheduleDate(rawDate, season);
+      const evKey = buildEventKey(season, startDate, tournName);
+
+      const roundScores = [];
+      [cols[12], cols[13], cols[14], cols[15]].forEach((rawSc, rIdx) => {
+        const token = String(rawSc || '').trim();
+        if (!token) return;
+        if (/^(wd|dq|dnc|dns)$/i.test(token)) {
+          roundScores.push({ roundNum: rIdx + 1, strokes: null, status: token.toUpperCase() });
+        } else {
+          const num = Number(token);
+          if (!Number.isNaN(num) && num >= 50 && num <= 220) {
+            roundScores.push({ roundNum: rIdx + 1, strokes: num, status: 'OK' });
+          }
+        }
+      });
+
+      if (roundScores.length === 0) return;
+
+      const identity = resolveAthleteIdentity(playerName, genderRoster);
+      parsedPlayers.push({
+        tempKey: `hp_${idx}_${playerName}`,
+        eventKey: evKey,
+        season,
+        startDate,
+        tournamentName: tournName,
+        courseName,
+        par,
+        yardage,
+        city,
+        totalRounds: rds,
+        finishPos,
+        playerName,
+        classYear,
+        matchType: identity.matchType,
+        linkToAthleteId: identity.athlete?.id || '',
+        matchedAthleteName: identity.athlete?.name || '',
+        roundScores
+      });
+    });
+
+    // 3. Detect unique new courses not yet in Course Registry
+    const newCoursesMap = new Map();
+    const inspectCourseCandidate = (cName, city, par, yardage) => {
+      const clean = String(cName || '').trim();
+      if (!clean) return;
+      if (findMatchingCourse(courses, clean)) return;
+      const norm = normalizeCourseKey(clean);
+      if (!newCoursesMap.has(norm)) {
+        newCoursesMap.set(norm, {
+          name: clean,
+          city: city || '',
+          par: Number(par) || 72,
+          yardage: Number(yardage) || ''
+        });
+      } else {
+        const prev = newCoursesMap.get(norm);
+        if (!prev.city && city) prev.city = city;
+        if ((!prev.par || prev.par === 72) && Number(par)) prev.par = Number(par);
+        if (!prev.yardage && Number(yardage)) prev.yardage = Number(yardage);
+      }
+    };
+
+    eventMap.forEach((ev) => inspectCourseCandidate(ev.courseName, ev.city, ev.par, ev.yardage));
+    parsedPlayers.forEach((pp) =>
+      inspectCourseCandidate(pp.courseName, pp.city, pp.par, pp.yardage)
+    );
+
+    const seasonsDetected = Array.from(
+      new Set([
+        ...Array.from(eventMap.values()).map((e) => e.season),
+        ...parsedPlayers.map((p) => p.season)
+      ])
+    ).sort();
+
+    const totalRoundsCount = parsedPlayers.reduce((s, p) => s + p.roundScores.length, 0);
+    const uniqueGolfers = Array.from(
+      new Map(
+        parsedPlayers.map((p) => [
+          normalizePersonKey(p.playerName),
+          {
+            playerName: p.playerName,
+            matchType: p.matchType,
+            linkToAthleteId: p.linkToAthleteId,
+            matchedAthleteName: p.matchedAthleteName
+          }
+        ])
+      ).values()
+    );
+
+    setHistFeedback('');
+    setHistPreview({
+      parsedTournaments: Array.from(eventMap.values()),
+      parsedPlayers,
+      newCourses: Array.from(newCoursesMap.values()),
+      seasonsDetected,
+      totalRoundsCount,
+      uniqueGolfers
+    });
   }
 
   // --- SMART CLIPPD / LEADERBOARD / HOLE-BY-HOLE PARSER ---
@@ -5631,7 +6200,7 @@ function TournamentIngestionSection({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
             <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-full">
-              {renderLucideIcon(Upload, 'w-3.5 h-3.5')} Pillar 2 &bull; Clippd &amp; Hole-by-Hole Ingestion
+              {renderLucideIcon(Upload, 'w-3.5 h-3.5')} Pillar 2 &bull; Clippd, Hole-by-Hole &amp; Historical Ingestion
             </span>
             <h2 className="text-lg font-extrabold text-slate-900 mt-1">
               Ingest {gender === 'M' ? "Men's Golf" : "Women's Golf"} Tournament Results (
@@ -5639,7 +6208,7 @@ function TournamentIngestionSection({
             </h2>
             <p className="text-xs text-slate-500">
               Supports 18-hole hole-by-hole scorecards, Gettysburg [A] &amp; [B] squads, Count
-              4-of-5 auto-scoring, and automatic Hole-in-One detection.
+              4-of-5 auto-scoring, and multi-season Google Sheets bulk imports.
             </p>
           </div>
           <button
@@ -5652,9 +6221,13 @@ function TournamentIngestionSection({
         </div>
 
         {seasonComps.length === 0 ? (
-          <div className="p-6 text-center text-xs text-slate-500 bg-slate-50 rounded-lg border border-slate-200">
-            No tournaments scheduled for {selectedSeason} yet. Click{' '}
-            <strong>+ Add Tournament to Schedule First</strong> above to create an event.
+          <div className="p-6 text-center text-xs text-slate-500 bg-slate-50 rounded-lg border border-slate-200 space-y-2">
+            <div>
+              No tournaments scheduled for {selectedSeason} yet. Click{' '}
+              <strong>+ Add Tournament to Schedule First</strong> above, or use{' '}
+              <strong>3. Historical Google Sheets Bulk Import</strong> below to import entire past
+              seasons at once.
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
@@ -5749,8 +6322,8 @@ function TournamentIngestionSection({
         )}
       </div>
 
-      {/* SOURCE INPUT CARD: CLIPPD SMART PASTE + COURSE 18-HOLE TEMPLATE */}
-      {activeTournament && (
+      {/* SOURCE INPUT CARD: CLIPPD SMART PASTE + MANUAL + HISTORICAL SHEETS */}
+      {(activeTournament || ingestMode === 'historical') && (
         <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
           {/* Missing Course(s) Confirmation Prompt */}
           {missingCoursePrompt &&
@@ -5976,21 +6549,34 @@ function TournamentIngestionSection({
               >
                 2. Manual 18-Hole / Round Entry Grid
               </button>
+              <button
+                type="button"
+                onClick={() => setIngestMode('historical')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold border cursor-pointer transition ${
+                  ingestMode === 'historical'
+                    ? 'bg-amber-500 text-emerald-950 border-amber-600 shadow-xs'
+                    : 'bg-amber-50/70 text-amber-950 border-amber-300 hover:bg-amber-100'
+                }`}
+              >
+                3. Historical Google Sheets Bulk Import
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowHoleTemplateEditor((prev) => !prev)}
-              className="text-xs font-bold text-emerald-900 hover:underline cursor-pointer"
-            >
-              {showHoleTemplateEditor
-                ? 'Hide Course 18-Hole Par/Yardage Layout'
-                : `Course Layout: ${activeCourse?.name || 'Default'} (Par ${defaultRoundPar})`}
-            </button>
+            {activeTournament && ingestMode !== 'historical' && (
+              <button
+                type="button"
+                onClick={() => setShowHoleTemplateEditor((prev) => !prev)}
+                className="text-xs font-bold text-emerald-900 hover:underline cursor-pointer"
+              >
+                {showHoleTemplateEditor
+                  ? 'Hide Course 18-Hole Par/Yardage Layout'
+                  : `Course Layout: ${activeCourse?.name || 'Default'} (Par ${defaultRoundPar})`}
+              </button>
+            )}
           </div>
 
           {/* Collapsible 18-Hole Course Par & Yardage Template */}
-          {showHoleTemplateEditor && (
+          {showHoleTemplateEditor && ingestMode !== 'historical' && (
             <div className="bg-slate-50 rounded-lg border border-slate-200 p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-bold text-slate-800">
@@ -6159,7 +6745,7 @@ function TournamentIngestionSection({
                 </div>
               )}
             </div>
-          ) : (
+          ) : ingestMode === 'manual' ? (
             <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-4 rounded-lg border border-slate-200">
               <div className="text-xs text-slate-600">
                 Build a custom scorecard row-by-row for Round {targetRoundNum} (choose 18-hole
@@ -6181,6 +6767,240 @@ function TournamentIngestionSection({
                   + Add 18-Hole Scorecard Row
                 </button>
               </div>
+            </div>
+          ) : (
+            /* MODE 3: HISTORICAL GOOGLE SHEETS BULK IMPORTER (TournData + PlayerData) */
+            <div className="space-y-4 bg-amber-50/40 border border-amber-200 rounded-xl p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-900">
+                    {renderLucideIcon(Layers, 'w-3.5 h-3.5 text-amber-700')}
+                    Multi-Season Historical Bulk Importer ({gender === 'M' ? "Men's" : "Women's"})
+                  </div>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Paste your 16-column <strong>TournData</strong> and <strong>PlayerData</strong>{' '}
+                    tabs straight from Google Sheets (with or without headers). Automatically
+                    creates missing seasons, courses, golfers, A/B/C/IND squads, and Count 4-of-5
+                    team scores.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <label className="font-extrabold text-slate-800">
+                      Sheet 1: TournData (16 Columns TSV)
+                    </label>
+                    <span className="text-[10px] font-mono text-slate-500">
+                      Season | Date | A/B? | Pl | #Tms | Tournament | Course | Par | Yards | City | State | Rds | Rd1..Rd4
+                    </span>
+                  </div>
+                  <textarea
+                    rows={6}
+                    value={histTournPaste}
+                    onChange={(e) => setHistTournPaste(e.target.value)}
+                    placeholder={
+                      '2001-02\t9/27/2001\tA\t1\t3\tGettysburg Fall Invitational\tGettysburg Country Club\t\t\tGettysburg\tPA\t1\t467'
+                    }
+                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-mono whitespace-pre overflow-x-auto"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <label className="font-extrabold text-slate-800">
+                      Sheet 2: PlayerData (16 Columns TSV)
+                    </label>
+                    <span className="text-[10px] font-mono text-slate-500">
+                      Season | Date | Tournament | Course | Par | Yards | City | State | Rds | Pl | Player | Cl | Rd1..Rd4
+                    </span>
+                  </div>
+                  <textarea
+                    rows={6}
+                    value={histPlayerPaste}
+                    onChange={(e) => setHistPlayerPaste(e.target.value)}
+                    placeholder={
+                      '2001-02\t9/27/2001\tGettysburg Fall Invitational\tGettysburg Country Club\t\t\tGettysburg\tPA\t1\t\tChristine Champey\t\t102'
+                    }
+                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-mono whitespace-pre overflow-x-auto"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={handlePreviewHistoricalSheets}
+                  className="inline-flex items-center gap-1.5 bg-emerald-900 hover:bg-emerald-800 text-white font-extrabold text-xs px-4 py-2.5 rounded-md cursor-pointer transition"
+                >
+                  {renderLucideIcon(Search, 'w-3.5 h-3.5 text-amber-400')}
+                  Parse &amp; Preview Historical Import
+                </button>
+                {(histTournPaste || histPlayerPaste || histPreview) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHistTournPaste('');
+                      setHistPlayerPaste('');
+                      setHistPreview(null);
+                      setHistFeedback('');
+                    }}
+                    className="text-xs font-bold text-slate-600 hover:text-slate-900 px-3 py-2 cursor-pointer"
+                  >
+                    Clear Sheets
+                  </button>
+                )}
+              </div>
+
+              {histFeedback && (
+                <div className="rounded-md bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-900">
+                  {histFeedback}
+                </div>
+              )}
+
+              {/* Historical Pre-Commit Reconciliation Preview */}
+              {histPreview && (
+                <div className="bg-white border-2 border-emerald-800 rounded-xl p-4 space-y-4 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div>
+                      <div className="text-[11px] font-black uppercase tracking-wider text-emerald-900">
+                        Historical Reconciliation Summary
+                      </div>
+                      <div className="text-xs text-slate-600 mt-0.5">
+                        <strong>{histPreview.seasonsDetected.length}</strong> Season(s) (
+                        {histPreview.seasonsDetected.join(', ')}) &bull;{' '}
+                        <strong>{histPreview.parsedTournaments.length}</strong> Tournaments &bull;{' '}
+                        <strong>{histPreview.uniqueGolfers.length}</strong> Golfers &bull;{' '}
+                        <strong>{histPreview.totalRoundsCount}</strong> Rounds
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={histCommitting}
+                      onClick={async () => {
+                        if (histCommitting || !onCommitHistoricalBulk) return;
+                        setHistCommitting(true);
+                        try {
+                          const res = await onCommitHistoricalBulk({
+                            parsedTournaments: histPreview.parsedTournaments,
+                            parsedPlayers: histPreview.parsedPlayers,
+                            newCoursesToCreate: histPreview.newCourses
+                          });
+                          setHistPreview(null);
+                          setHistTournPaste('');
+                          setHistPlayerPaste('');
+                          setHistFeedback(
+                            `Committed ${res?.tournamentsCount || 0} tournaments and ${
+                              res?.roundsCount || 0
+                            } rounds across ${res?.seasonsCount || 0} season(s)!`
+                          );
+                        } finally {
+                          setHistCommitting(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 bg-emerald-900 hover:bg-emerald-800 disabled:opacity-50 text-white font-extrabold text-xs px-4 py-2.5 rounded-lg shadow-xs cursor-pointer"
+                    >
+                      {renderLucideIcon(Check, 'w-4 h-4 text-amber-400')}
+                      {histCommitting
+                        ? 'Committing Historical Archive...'
+                        : `Commit ${histPreview.parsedTournaments.length} Tournaments & ${histPreview.totalRoundsCount} Rounds`}
+                    </button>
+                  </div>
+
+                  {/* New Courses Detected in Historical Sheets */}
+                  {histPreview.newCourses.length > 0 && (
+                    <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-3 space-y-2">
+                      <div className="text-[11px] font-extrabold uppercase text-amber-950">
+                        New Courses Auto-Detected ({histPreview.newCourses.length}) — Will Add to
+                        Registry
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                        {histPreview.newCourses.map((nc, i) => (
+                          <div
+                            key={nc.name}
+                            className="bg-white border border-amber-200 rounded px-2.5 py-1.5 flex items-center justify-between gap-2"
+                          >
+                            <div className="truncate">
+                              <div className="font-bold text-slate-900 truncate">{nc.name}</div>
+                              <div className="text-[10px] text-slate-500">
+                                {[nc.city, `Par ${nc.par}`, nc.yardage ? `${nc.yardage} yds` : '']
+                                  .filter(Boolean)
+                                  .join(' • ')}
+                              </div>
+                            </div>
+                            <input
+                              type="number"
+                              value={nc.par}
+                              onChange={(e) => {
+                                const val = Number(e.target.value) || 72;
+                                setHistPreview((prev) => ({
+                                  ...prev,
+                                  newCourses: prev.newCourses.map((item, idx) =>
+                                    idx === i ? { ...item, par: val } : item
+                                  )
+                                }));
+                              }}
+                              title="Course Par"
+                              className="w-12 text-center border border-slate-300 rounded py-0.5 text-xs font-bold shrink-0"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Fuzzy Golfer Identity Check */}
+                  {histPreview.uniqueGolfers.some((g) => g.matchType === 'fuzzy') && (
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+                      <div className="text-[11px] font-extrabold uppercase text-slate-700">
+                        Verify Probable Returning Golfer Matches
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        {histPreview.uniqueGolfers
+                          .filter((g) => g.matchType === 'fuzzy')
+                          .map((g) => (
+                            <div
+                              key={g.playerName}
+                              className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded px-2.5 py-1.5"
+                            >
+                              <span className="font-bold text-slate-900">{g.playerName}</span>
+                              <select
+                                value={g.linkToAthleteId}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setHistPreview((prev) => ({
+                                    ...prev,
+                                    parsedPlayers: prev.parsedPlayers.map((pp) =>
+                                      normalizePersonKey(pp.playerName) ===
+                                      normalizePersonKey(g.playerName)
+                                        ? { ...pp, linkToAthleteId: val }
+                                        : pp
+                                    ),
+                                    uniqueGolfers: prev.uniqueGolfers.map((ug) =>
+                                      ug.playerName === g.playerName
+                                        ? { ...ug, linkToAthleteId: val }
+                                        : ug
+                                    )
+                                  }));
+                                }}
+                                className="rounded border border-slate-300 px-2 py-1 text-xs"
+                              >
+                                <option value="">Create New ({g.playerName})</option>
+                                {genderRoster.map((r) => (
+                                  <option key={r.id} value={r.id}>
+                                    Link to {r.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -6782,7 +7602,7 @@ function TournamentIngestionSection({
       )}
 
       {/* EXISTING ROUNDS LOGGED FOR SELECTED TOURNAMENT */}
-      {activeTournament && (
+      {activeTournament && ingestMode !== 'historical' && (
         <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
@@ -7105,7 +7925,6 @@ function EventScorecardsSection({
             )
           );
 
-          // Smart resort/complex display: e.g. ["Mission Inn Resort - Las Colinas", "Mission Inn Resort - El Campeon"] -> "Mission Inn Resort"
           let sharedResortPrefix = '';
           let headerCourseDisplay = crs?.name || t.venue || 'Course TBD';
           if (uniqueCourseNames.length > 1) {
@@ -8374,7 +9193,6 @@ function SeasonCareerCompilerSection({
 
     return targetPool
       .map((p) => {
-        // Deduplicate same tournament+round+squad if both total & 18-hole card exist
         const rawPlayerRounds = activeRounds.filter((r) => r.playerId === p.id);
         const dedupedMap = {};
         rawPlayerRounds.forEach((r) => {
@@ -8394,7 +9212,6 @@ function SeasonCareerCompilerSection({
             (Number(a.roundNum) || 1) - (Number(b.roundNum) || 1)
         );
 
-        // Group by tournament for events played, low 36, wins, top-5, top-10, and expandable log
         const byEvent = {};
         pRounds.forEach((r) => {
           if (!byEvent[r.tournamentId]) {
