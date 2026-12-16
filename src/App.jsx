@@ -2035,6 +2035,7 @@ export default function App() {
             genderRoster={genderRoster}
             courses={courses}
             existingRounds={seasonRounds}
+            allGenderRounds={allGenderRounds}
             onCommitTournament={commitIngestedTournament}
             onSaveCourse={handleSaveCourse}
             onSaveComp={persistCompetitionItem}
@@ -4713,6 +4714,7 @@ function TournamentIngestionSection({
   genderRoster,
   courses,
   existingRounds,
+  allGenderRounds = [],
   onCommitTournament,
   onSaveCourse,
   onSaveComp,
@@ -4740,6 +4742,7 @@ function TournamentIngestionSection({
   const [missingCoursePrompt, setMissingCoursePrompt] = useState(null);
   const [savingMissingCourse, setSavingMissingCourse] = useState(false);
   const [pulledRoundCourses, setPulledRoundCourses] = useState([]);
+  const [postCommitSummary, setPostCommitSummary] = useState(null);
 
   useEffect(() => {
     if (seasonComps.length > 0 && !seasonComps.some((t) => t.id === selectedTournamentId)) {
@@ -5273,6 +5276,346 @@ function TournamentIngestionSection({
       birdies
     };
   }, [stagedRows]);
+
+  const computeSuperlativeBadges = (candidateRows, baselineRounds, tournamentMeta) => {
+    const validCandidates = (candidateRows || []).filter(
+      (r) => r.status === 'OK' && Number(r.strokes) > 0
+    );
+    if (validCandidates.length === 0) return [];
+
+    const badges = [];
+    const trnId = tournamentMeta?.id || '';
+    const trnSeason = tournamentMeta?.season || selectedSeason;
+
+    const priorAllRounds = (baselineRounds || []).filter(
+      (r) => r.status === 'OK' && typeof r.strokes === 'number' && r.tournamentId !== trnId
+    );
+    const priorSeasonRounds = priorAllRounds.filter((r) => r.season === trnSeason);
+
+    const priorCareerLow18 =
+      priorAllRounds.length > 0 ? Math.min(...priorAllRounds.map((r) => r.strokes)) : null;
+    const priorSeasonLow18 =
+      priorSeasonRounds.length > 0 ? Math.min(...priorSeasonRounds.map((r) => r.strokes)) : null;
+
+    // 1. Holes-in-One
+    validCandidates.forEach((r) => {
+      (r.holes || []).forEach((h) => {
+        if (Number(h.score) === 1) {
+          badges.push({
+            id: `ace_${r.playerName}_${r.roundNum}_${h.hole}`,
+            tier: 'gold',
+            category: 'Hole-in-One',
+            title: `${r.playerName} — Ace on Hole #${h.hole}`,
+            detail: `Rd ${r.roundNum}${h.yards ? ` • ${h.yards} yds` : ''}`
+          });
+        }
+      });
+    });
+
+    // 2. Team & Individual Wins
+    const isFirst = (raw) => /^(?:T-?)?1(?:st)?$/i.test(String(raw || '').trim());
+    if (isFirst(tournamentMeta?.teamPlace)) {
+      badges.push({
+        id: 'team_win_a',
+        tier: 'gold',
+        category: 'Team Champion',
+        title: `Gettysburg [A] — ${formatOrdinalPlace(tournamentMeta.teamPlace)} Place`,
+        detail: tournamentMeta.totalTeams ? `Out of ${tournamentMeta.totalTeams} teams` : 'Tournament Victory'
+      });
+    }
+    if (isFirst(tournamentMeta?.bTeamPlace)) {
+      badges.push({
+        id: 'team_win_b',
+        tier: 'gold',
+        category: 'B-Team Champion',
+        title: `Gettysburg [B] — ${formatOrdinalPlace(tournamentMeta.bTeamPlace)} Place`,
+        detail: 'Squad B Victory'
+      });
+    }
+
+    const seenMedallists = new Set();
+    validCandidates.forEach((r) => {
+      if (isFirst(r.finishPos) && !seenMedallists.has(r.playerName)) {
+        seenMedallists.add(r.playerName);
+        badges.push({
+          id: `medallist_${r.playerName}`,
+          tier: 'gold',
+          category: 'Individual Medallist',
+          title: `${r.playerName} — Tournament Champion`,
+          detail: `Finished ${formatOrdinalPlace(r.finishPos)}`
+        });
+      }
+    });
+
+    // 3. Low Individual 18-Hole Round (Program Career-Best, Season-Best, & Personal Best)
+    const minCandidateStroke = Math.min(...validCandidates.map((r) => Number(r.strokes)));
+    const bestRoundRows = validCandidates.filter((r) => Number(r.strokes) === minCandidateStroke);
+
+    if (priorCareerLow18 !== null && minCandidateStroke <= priorCareerLow18) {
+      bestRoundRows.forEach((r) => {
+        const isNew = minCandidateStroke < priorCareerLow18;
+        badges.push({
+          id: `career_low18_${r.playerName}_${r.roundNum}`,
+          tier: 'gold',
+          category: isNew ? 'All-Time Record 18' : 'Ties All-Time Record 18',
+          title: `${r.playerName} — ${r.strokes} (${formatToPar(Number(r.strokes) - Number(r.par || 72))})`,
+          detail: `Rd ${r.roundNum} • ${isNew ? `Broke prev. best (${priorCareerLow18})` : `Ties all-time best (${priorCareerLow18})`}`
+        });
+      });
+    } else if (priorSeasonLow18 !== null && minCandidateStroke <= priorSeasonLow18) {
+      bestRoundRows.forEach((r) => {
+        const isNew = minCandidateStroke < priorSeasonLow18;
+        badges.push({
+          id: `season_low18_${r.playerName}_${r.roundNum}`,
+          tier: 'emerald',
+          category: isNew ? `${trnSeason} Season-Best 18` : `Ties ${trnSeason} Best 18`,
+          title: `${r.playerName} — ${r.strokes} (${formatToPar(Number(r.strokes) - Number(r.par || 72))})`,
+          detail: `Rd ${r.roundNum} • ${isNew ? `Tops prev. season low (${priorSeasonLow18})` : `Matches season best (${priorSeasonLow18})`}`
+        });
+      });
+    }
+
+    // Personal Career-Best 18-Hole Round per Golfer
+    const seenPlayerBest = new Set();
+    validCandidates.forEach((r) => {
+      if (!r.playerId || seenPlayerBest.has(r.playerId)) return;
+      const pHistory = priorAllRounds.filter((pr) => pr.playerId === r.playerId);
+      if (pHistory.length === 0) return;
+      const prevPersonalBest = Math.min(...pHistory.map((pr) => pr.strokes));
+      const pCurrentRows = validCandidates.filter((cr) => cr.playerId === r.playerId);
+      const currPersonalBest = Math.min(...pCurrentRows.map((cr) => Number(cr.strokes)));
+      if (currPersonalBest < prevPersonalBest) {
+        seenPlayerBest.add(r.playerId);
+        const bestCard = pCurrentRows.find((cr) => Number(cr.strokes) === currPersonalBest);
+        badges.push({
+          id: `pb_18_${r.playerId}`,
+          tier: 'cyan',
+          category: 'Career-Best Round (PB)',
+          title: `${bestCard.playerName} — ${currPersonalBest} (${formatToPar(
+            currPersonalBest - Number(bestCard.par || 72)
+          )})`,
+          detail: `Rd ${bestCard.roundNum} • Previous career low: ${prevPersonalBest}`
+        });
+      }
+    });
+
+    // 4. Multi-Round Tournament Total Superlatives (36 / 54 / 72 Holes)
+    const byPlayerTourney = {};
+    validCandidates.forEach((r) => {
+      const sq = r.squad || 'A';
+      const k = `${r.playerId || r.playerName}__${sq}`;
+      if (!byPlayerTourney[k]) {
+        byPlayerTourney[k] = {
+          playerId: r.playerId || '',
+          playerName: r.playerName,
+          rounds: []
+        };
+      }
+      byPlayerTourney[k].rounds.push(r);
+    });
+
+    const priorByEvent = {};
+    priorAllRounds.forEach((r) => {
+      const sq = r.squad || (r.role === 'ind' ? 'IND' : 'A');
+      const k = `${r.tournamentId}__${r.playerId}__${sq}`;
+      if (!priorByEvent[k]) priorByEvent[k] = { season: r.season, playerId: r.playerId, rounds: [] };
+      priorByEvent[k].rounds.push(r);
+    });
+
+    Object.values(byPlayerTourney).forEach((entry) => {
+      const rCount = entry.rounds.length;
+      if (rCount < 2 || rCount > 4) return;
+      const holesLabel = rCount * 18;
+      const totalStrokes = entry.rounds.reduce((s, r) => s + Number(r.strokes), 0);
+      const totalPar = entry.rounds.reduce((s, r) => s + Number(r.par || 72), 0);
+
+      const matchingPriorTotals = Object.values(priorByEvent)
+        .filter((pe) => pe.rounds.length === rCount)
+        .map((pe) => pe.rounds.reduce((s, r) => s + r.strokes, 0));
+
+      const matchingSeasonTotals = Object.values(priorByEvent)
+        .filter((pe) => pe.season === trnSeason && pe.rounds.length === rCount)
+        .map((pe) => pe.rounds.reduce((s, r) => s + r.strokes, 0));
+
+      const prevCareerFormatLow =
+        matchingPriorTotals.length > 0 ? Math.min(...matchingPriorTotals) : null;
+      const prevSeasonFormatLow =
+        matchingSeasonTotals.length > 0 ? Math.min(...matchingSeasonTotals) : null;
+
+      if (prevCareerFormatLow !== null && totalStrokes <= prevCareerFormatLow) {
+        badges.push({
+          id: `career_fmt_${holesLabel}_${entry.playerName}`,
+          tier: 'gold',
+          category:
+            totalStrokes < prevCareerFormatLow
+              ? `All-Time Low ${holesLabel}-Hole`
+              : `Ties All-Time Low ${holesLabel}`,
+          title: `${entry.playerName} — ${totalStrokes} (${formatToPar(totalStrokes - totalPar)})`,
+          detail: `${rCount}-Round Total • Prev. best: ${prevCareerFormatLow}`
+        });
+      } else if (prevSeasonFormatLow !== null && totalStrokes <= prevSeasonFormatLow) {
+        badges.push({
+          id: `season_fmt_${holesLabel}_${entry.playerName}`,
+          tier: 'emerald',
+          category:
+            totalStrokes < prevSeasonFormatLow
+              ? `${trnSeason} Low ${holesLabel}-Hole`
+              : `Ties Season Low ${holesLabel}`,
+          title: `${entry.playerName} — ${totalStrokes} (${formatToPar(totalStrokes - totalPar)})`,
+          detail: `${rCount}-Round Total • Prev. season low: ${prevSeasonFormatLow}`
+        });
+      }
+    });
+
+    // 5. Low Team 18-Hole Round (Season / Career)
+    const teamGroups = {};
+    validCandidates.forEach((r) => {
+      const sq = r.squad || 'A';
+      if (sq !== 'A' && sq !== 'B' && sq !== 'C') return;
+      const gk = `${sq}__R${Number(r.roundNum) || 1}`;
+      if (!teamGroups[gk]) teamGroups[gk] = { squad: sq, roundNum: Number(r.roundNum) || 1, rows: [] };
+      teamGroups[gk].rows.push(r);
+    });
+
+    const priorTeamGroups = {};
+    priorAllRounds.forEach((r) => {
+      const sq = r.squad || (r.role === 'ind' ? 'IND' : 'A');
+      if (sq !== 'A' && sq !== 'B' && sq !== 'C') return;
+      const gk = `${sq}__${r.tournamentId}__R${Number(r.roundNum) || 1}`;
+      if (!priorTeamGroups[gk]) priorTeamGroups[gk] = { season: r.season, rows: [] };
+      priorTeamGroups[gk].rows.push(r);
+    });
+
+    const calcTeamScore = (rowsList) => {
+      const counted = rowsList.filter((r) => r.counted);
+      const active =
+        counted.length > 0
+          ? counted
+          : [...rowsList].sort((a, b) => Number(a.strokes) - Number(b.strokes)).slice(0, 4);
+      if (active.length < 4) return null;
+      return {
+        strokes: active.reduce((s, r) => s + Number(r.strokes), 0),
+        par: active.reduce((s, r) => s + Number(r.par || 72), 0)
+      };
+    };
+
+    const priorAllTeamScores = Object.values(priorTeamGroups)
+      .map((g) => calcTeamScore(g.rows)?.strokes)
+      .filter((v) => typeof v === 'number');
+    const priorSeasonTeamScores = Object.values(priorTeamGroups)
+      .filter((g) => g.season === trnSeason)
+      .map((g) => calcTeamScore(g.rows)?.strokes)
+      .filter((v) => typeof v === 'number');
+
+    const prevCareerTeamLow =
+      priorAllTeamScores.length > 0 ? Math.min(...priorAllTeamScores) : null;
+    const prevSeasonTeamLow =
+      priorSeasonTeamScores.length > 0 ? Math.min(...priorSeasonTeamScores) : null;
+
+    Object.values(teamGroups).forEach((tg) => {
+      const res = calcTeamScore(tg.rows);
+      if (!res) return;
+      if (prevCareerTeamLow !== null && res.strokes <= prevCareerTeamLow) {
+        badges.push({
+          id: `team_career_low_${tg.squad}_r${tg.roundNum}`,
+          tier: 'gold',
+          category:
+            res.strokes < prevCareerTeamLow ? 'All-Time Low Team 18' : 'Ties All-Time Team 18',
+          title: `Gettysburg [${tg.squad}] — ${res.strokes} (${formatToPar(res.strokes - res.par)})`,
+          detail: `Rd ${tg.roundNum} • Prev. best: ${prevCareerTeamLow}`
+        });
+      } else if (prevSeasonTeamLow !== null && res.strokes <= prevSeasonTeamLow) {
+        badges.push({
+          id: `team_season_low_${tg.squad}_r${tg.roundNum}`,
+          tier: 'emerald',
+          category:
+            res.strokes < prevSeasonTeamLow
+              ? `${trnSeason} Low Team 18`
+              : `Ties ${trnSeason} Team 18`,
+          title: `Gettysburg [${tg.squad}] — ${res.strokes} (${formatToPar(res.strokes - res.par)})`,
+          detail: `Rd ${tg.roundNum} • Prev. season low: ${prevSeasonTeamLow}`
+        });
+      }
+    });
+
+    // 6. Sub-Par & Even-Par Individual Rounds
+    validCandidates.forEach((r) => {
+      const diff = Number(r.strokes) - Number(r.par || 72);
+      if (diff < 0) {
+        badges.push({
+          id: `subpar_${r.playerName}_${r.roundNum}`,
+          tier: 'red',
+          category: 'Under-Par Round',
+          title: `${r.playerName} — ${r.strokes} (${formatToPar(diff)})`,
+          detail: `Rd ${r.roundNum} (Par ${r.par || 72})`
+        });
+      } else if (diff === 0) {
+        badges.push({
+          id: `evenpar_${r.playerName}_${r.roundNum}`,
+          tier: 'slate',
+          category: 'Even-Par Round',
+          title: `${r.playerName} — ${r.strokes} (E)`,
+          detail: `Rd ${r.roundNum} (Par ${r.par || 72})`
+        });
+      }
+    });
+
+    return badges;
+  };
+
+  const stagedSuperlatives = useMemo(() => {
+    if (!activeTournament || stagedRows.length === 0) return [];
+    return computeSuperlativeBadges(stagedRows, allGenderRounds, {
+      id: activeTournament.id,
+      season: activeTournament.season || selectedSeason,
+      teamPlace,
+      bTeamPlace
+    });
+  }, [stagedRows, allGenderRounds, activeTournament, selectedSeason, teamPlace, bTeamPlace]);
+
+  const renderSuperlativeBadgeGrid = (badgesList) => {
+    if (!badgesList || badgesList.length === 0) return null;
+    const tierStyles = {
+      gold: 'bg-amber-50 border-amber-300 text-amber-950',
+      emerald: 'bg-emerald-50 border-emerald-300 text-emerald-950',
+      cyan: 'bg-cyan-50 border-cyan-300 text-cyan-950',
+      red: 'bg-rose-50 border-rose-300 text-rose-950',
+      slate: 'bg-slate-50 border-slate-300 text-slate-900'
+    };
+    const pillStyles = {
+      gold: 'bg-amber-400 text-emerald-950',
+      emerald: 'bg-emerald-800 text-white',
+      cyan: 'bg-cyan-700 text-white',
+      red: 'bg-red-600 text-white',
+      slate: 'bg-slate-700 text-white'
+    };
+
+    return (
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+        {badgesList.map((b) => (
+          <div
+            key={b.id}
+            className={`rounded-lg border p-2.5 flex flex-col justify-between gap-1 ${
+              tierStyles[b.tier] || tierStyles.slate
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span
+                className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded ${
+                  pillStyles[b.tier] || pillStyles.slate
+                }`}
+              >
+                {b.category}
+              </span>
+              {renderLucideIcon(Trophy, 'w-3.5 h-3.5 opacity-60 shrink-0')}
+            </div>
+            <div className="text-xs font-extrabold leading-snug mt-0.5">{b.title}</div>
+            <div className="text-[11px] opacity-75">{b.detail}</div>
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   const hasStagedCSquad = useMemo(
     () => Boolean(cTeamPlace) || stagedRows.some((r) => r.squad === 'C'),
@@ -5898,6 +6241,22 @@ function TournamentIngestionSection({
             )}
           </div>
 
+          {/* Live Staged Superlatives Preview */}
+          {stagedSuperlatives.length > 0 && (
+            <div className="bg-amber-50/50 border border-amber-200/80 rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-950">
+                  {renderLucideIcon(Award, 'w-4 h-4 text-amber-600')}
+                  Detected Superlatives &amp; Milestones ({stagedSuperlatives.length})
+                </span>
+                <span className="text-[10px] font-semibold text-slate-500">
+                  Will lock in as Post-Import Badges upon commit
+                </span>
+              </div>
+              {renderSuperlativeBadgeGrid(stagedSuperlatives)}
+            </div>
+          )}
+
           {/* Bulk Round-Level Staging Filter / Delete Strip */}
           {(() => {
             const stagedRoundNums = Array.from(
@@ -6348,7 +6707,13 @@ function TournamentIngestionSection({
             <button
               type="button"
               onClick={async () => {
-                await onCommitTournament({
+                const earnedBadges = computeSuperlativeBadges(stagedRows, allGenderRounds, {
+                  id: activeTournament.id,
+                  season: activeTournament.season || selectedSeason,
+                  teamPlace,
+                  bTeamPlace
+                });
+                const res = await onCommitTournament({
                   tournamentId: activeTournament.id,
                   tournamentUpdates: {
                     teamPlace: teamPlace.trim(),
@@ -6358,6 +6723,12 @@ function TournamentIngestionSection({
                   },
                   stagedRounds: stagedRows,
                   courseHoleTemplate: saveHolesToCourse ? holeTemplate : null
+                });
+                setPostCommitSummary({
+                  tournamentName: res?.tournamentName || activeTournament.name,
+                  season: res?.season || activeTournament.season || selectedSeason,
+                  roundsCount: stagedRows.length,
+                  badges: earnedBadges
                 });
                 setStagedRows([]);
                 setRawPaste('');
@@ -6369,6 +6740,44 @@ function TournamentIngestionSection({
               Confirm &amp; Commit {stagedRows.length} Rounds to Firestore
             </button>
           </div>
+        </div>
+      )}
+
+      {/* POST-IMPORT COMMITTED SUPERLATIVE BADGES BANNER */}
+      {postCommitSummary && (
+        <div className="bg-white rounded-xl border-2 border-emerald-700 p-5 shadow-md space-y-3.5">
+          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-emerald-900">
+                {renderLucideIcon(CheckCircle2, 'w-4 h-4 text-emerald-700')}
+                Import Committed &bull; {postCommitSummary.season}
+              </div>
+              <h3 className="text-base font-extrabold text-slate-900 mt-0.5">
+                {postCommitSummary.tournamentName} ({postCommitSummary.roundsCount} Rounds Saved)
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPostCommitSummary(null)}
+              className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+              title="Dismiss summary"
+            >
+              {renderLucideIcon(X, 'w-4 h-4')}
+            </button>
+          </div>
+
+          {postCommitSummary.badges.length > 0 ? (
+            <div className="space-y-2">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
+                Earned Superlatives &amp; Record Book Highlights ({postCommitSummary.badges.length})
+              </div>
+              {renderSuperlativeBadgeGrid(postCommitSummary.badges)}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-600">
+              All rounds were saved cleanly to Firestore. No new season/career lows or sub-par rounds were triggered on this import.
+            </p>
+          )}
         </div>
       )}
 
