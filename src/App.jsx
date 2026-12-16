@@ -9009,7 +9009,7 @@ function RecordBookSection({
 }) {
   const [recordTab, setRecordTab] = useState('lowRounds'); // 'lowRounds' | 'milestones' | 'tournaments' | 'series' | 'courses' | 'wins' | 'aces' | 'athlete'
   const [milestoneScope, setMilestoneScope] = useState('career'); // 'career' | 'season'
-  const [formatFilter, setFormatFilter] = useState('18'); // '18' | '36' | '54' | '72'
+  const [formatFilter, setFormatFilter] = useState('any18'); // 'any18' | '18' | '36' | '54' | '72'
   const [parFilter, setParFilter] = useState('ALL'); // 'ALL' | '70' | '71' | '72'
   const [classScope, setClassScope] = useState('ALL'); // 'ALL' | 'FR'
   const [selectedAthleteId, setSelectedAthleteId] = useState(genderRoster[0]?.id || '');
@@ -9104,32 +9104,42 @@ function RecordBookSection({
     });
 
     return Object.values(groups).map((entry) => {
-      const sorted = [...entry.rounds].sort(
+      const sortedRounds = [...entry.rounds].sort(
         (a, b) => (Number(a.roundNum) || 1) - (Number(b.roundNum) || 1)
       );
-      const totalStrokes = sorted.reduce((s, r) => s + r.strokes, 0);
-      const totalPar = sorted.reduce((s, r) => s + r.par, 0);
-      const isFr = sorted.some((r) => isFreshmanRound(r));
+      const totalStrokes = sortedRounds.reduce((s, r) => s + r.strokes, 0);
+      const totalPar = sortedRounds.reduce((s, r) => s + r.par, 0);
+      const isFreshman = sortedRounds.some((r) => isFreshmanRound(r));
       return {
         ...entry,
-        rounds: sorted,
+        rounds: sortedRounds,
         totalStrokes,
         totalPar,
         toPar: totalStrokes - totalPar,
-        isFreshman: isFr
+        isFreshman
       };
     });
   }, [dedupedAllRounds, compMap, playerMap]);
 
-  // 1. Low Rounds Leaderboard (18 / 36 / 54 / 72 + Par 70/71/72 + All-Time/Freshman)
+  // 1. Low Rounds Leaderboard (Any 18-Hole Round vs 1R/2R/3R/4R Tournament Totals + Par 70/71/72 + All-Time/Freshman)
   const lowFormatRecords = useMemo(() => {
-    if (formatFilter === '18') {
+    if (formatFilter === 'any18') {
       return dedupedAllRounds
         .filter((r) => (classScope === 'FR' ? isFreshmanRound(r) : true))
         .filter((r) => (parFilter === 'ALL' ? true : Number(r.par) === Number(parFilter)))
         .map((r) => {
           const plr = playerMap[r.playerId];
           const trn = compMap[r.tournamentId];
+          const eventRoundsCount =
+            Number(trn?.totalRounds) ||
+            dedupedAllRounds.filter(
+              (x) =>
+                x.tournamentId === r.tournamentId &&
+                x.playerId === r.playerId &&
+                (x.squad || (x.role === 'ind' ? 'IND' : 'A')) ===
+                  (r.squad || (r.role === 'ind' ? 'IND' : 'A'))
+            ).length ||
+            1;
           return {
             id: r.id,
             playerId: r.playerId,
@@ -9137,8 +9147,9 @@ function RecordBookSection({
             classYear: plr?.seasonMeta?.[r.season]?.classYear || plr?.classYear || '—',
             season: r.season,
             tournamentName: trn?.name || r.tournamentId,
+            eventFormatTag: `${eventRoundsCount * 18}-Hole Event`,
             date: r.roundDate || trn?.startDate || '',
-            roundLabel: `Rd ${r.roundNum}`,
+            roundLabel: `Rd ${r.roundNum}${eventRoundsCount > 1 ? ` of ${eventRoundsCount}` : ''}`,
             par: r.par,
             strokes: r.strokes,
             toPar: r.strokes - r.par
@@ -9148,9 +9159,12 @@ function RecordBookSection({
         .slice(0, 25);
     }
 
-    const reqRounds = formatFilter === '36' ? 2 : formatFilter === '54' ? 3 : 4;
+    const reqRounds =
+      formatFilter === '18' ? 1 : formatFilter === '36' ? 2 : formatFilter === '54' ? 3 : 4;
     return tournamentEntries
-      .filter((ev) => ev.rounds.length >= reqRounds)
+      .filter((ev) =>
+        formatFilter === '18' ? ev.rounds.length === 1 : ev.rounds.length >= reqRounds
+      )
       .filter((ev) => (classScope === 'FR' ? ev.isFreshman : true))
       .map((ev) => {
         const slice = ev.rounds.slice(0, reqRounds);
@@ -9166,7 +9180,10 @@ function RecordBookSection({
           season: ev.season,
           tournamentName: ev.tournament?.name || ev.tournamentId,
           date: ev.tournament?.startDate || '',
-          roundLabel: slice.map((r) => r.strokes).join('-'),
+          roundLabel:
+            reqRounds === 1
+              ? `Rd ${slice[0]?.roundNum || 1} (1R Event)`
+              : slice.map((r) => r.strokes).join('-'),
           par,
           avgPar: avgPerRoundPar,
           strokes,
@@ -9705,15 +9722,16 @@ function RecordBookSection({
       {recordTab === 'lowRounds' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {/* Format Switcher: 18 / 36 / 54 / 72 */}
+            {/* Format Switcher: Any 18-Hole Round vs 1R/2R/3R/4R Tournament Scores */}
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-bold uppercase text-slate-500">Format:</span>
-              <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-slate-50">
+              <span className="text-[11px] font-bold uppercase text-slate-500">Category:</span>
+              <div className="inline-flex flex-wrap rounded-lg border border-slate-300 overflow-hidden bg-slate-50">
                 {[
-                  { id: '18', label: '18 Holes (1R)' },
-                  { id: '36', label: '36 Holes (2R)' },
-                  { id: '54', label: '54 Holes (3R)' },
-                  { id: '72', label: '72 Holes (4R)' }
+                  { id: 'any18', label: 'Low 18-Hole Round (Any Event)' },
+                  { id: '18', label: '18-Hole Tournament (1R)' },
+                  { id: '36', label: '36-Hole Tournament (2R)' },
+                  { id: '54', label: '54-Hole Tournament (3R)' },
+                  { id: '72', label: '72-Hole Tournament (4R)' }
                 ].map((f) => (
                   <button
                     key={f.id}
@@ -9788,7 +9806,7 @@ function RecordBookSection({
                   <th className="py-2.5 px-3 text-center">Score</th>
                   <th className="py-2.5 px-3 text-center">vs Par</th>
                   <th className="py-2.5 px-3 text-center">
-                    {formatFilter === '18' ? 'Round' : 'Cards'}
+                    {formatFilter === 'any18' || formatFilter === '18' ? 'Round' : 'Cards'}
                   </th>
                   <th className="py-2.5 px-3">Tournament</th>
                   <th className="py-2.5 px-3 text-center">Season</th>
@@ -9798,7 +9816,9 @@ function RecordBookSection({
                 {rankedLowFormatRecords.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-6 text-center text-slate-500">
-                      No {formatFilter}-hole rounds match the active Par / Class filter yet.
+                      {formatFilter === 'any18'
+                        ? 'No 18-hole rounds match the active Par / Class filter yet.'
+                        : `No ${formatFilter}-hole tournament totals match the active Par / Class filter yet.`}
                     </td>
                   </tr>
                 ) : (
@@ -9834,7 +9854,14 @@ function RecordBookSection({
                       <td className="py-2.5 px-3 text-center font-semibold text-slate-600">
                         {rec.roundLabel}
                       </td>
-                      <td className="py-2.5 px-3 text-slate-700">{rec.tournamentName}</td>
+                      <td className="py-2.5 px-3 text-slate-700">
+                        <span>{rec.tournamentName}</span>
+                        {formatFilter === 'any18' && rec.eventFormatTag && (
+                          <span className="ml-2 text-[10px] font-bold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
+                            {rec.eventFormatTag}
+                          </span>
+                        )}
+                      </td>
                       <td className="py-2.5 px-3 text-center font-semibold text-slate-600">
                         {rec.season}
                       </td>
