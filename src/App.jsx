@@ -10308,11 +10308,18 @@ function RecordBookSection({
           winner: 'Gettysburg [B]',
           tournament: t.name,
           season: t.season,
-          date: t.startDate,
+          date: t.startDate || '',
           field: t.totalTeams ? `${t.totalTeams} Teams` : '—'
         });
       }
     });
+
+    teamWins.sort(
+      (a, b) =>
+        String(b.date || '').localeCompare(String(a.date || '')) ||
+        String(b.season || '').localeCompare(String(a.season || '')) ||
+        a.tournament.localeCompare(b.tournament)
+    );
 
     const medallistWins = tournamentEntries
       .filter((e) => isFirstPlace(e.finishPos))
@@ -10550,7 +10557,7 @@ function RecordBookSection({
             { id: 'courses', label: `Course Records (${courseHistoryStats.length})`, icon: MapPin },
             {
               id: 'wins',
-              label: `Wins (${winsLedger.teamWins.length + winsLedger.medallistWins.length})`,
+              label: `Wins (${winsLedger.teamWins.length}T / ${winsLedger.medallistWins.length}I)`,
               icon: Trophy
             },
             { id: 'aces', label: `Holes-in-One (${holesInOne.length})`, icon: Award },
@@ -11307,6 +11314,7 @@ function RecordBookSection({
                 <table className="w-full text-xs text-left">
                   <thead className="bg-slate-50 text-slate-600 uppercase border-b">
                     <tr>
+                      <th className="py-2 px-3">Date</th>
                       <th className="py-2 px-3">Season</th>
                       <th className="py-2 px-3">Squad</th>
                       <th className="py-2 px-3">Tournament</th>
@@ -11316,10 +11324,19 @@ function RecordBookSection({
                   <tbody className="divide-y">
                     {winsLedger.teamWins.map((w) => (
                       <tr key={w.id}>
-                        <td className="py-2 px-3 font-bold text-slate-600">{w.season}</td>
-                        <td className="py-2 px-3 font-extrabold text-emerald-900">{w.winner}</td>
+                        <td className="py-2 px-3 text-slate-500 whitespace-nowrap">
+                          {w.date ? formatDateMDYYYY(w.date) : '—'}
+                        </td>
+                        <td className="py-2 px-3 font-bold text-slate-600 whitespace-nowrap">
+                          {w.season}
+                        </td>
+                        <td className="py-2 px-3 font-extrabold text-emerald-900 whitespace-nowrap">
+                          {w.winner}
+                        </td>
                         <td className="py-2 px-3 font-bold text-slate-900">{w.tournament}</td>
-                        <td className="py-2 px-3 text-center text-slate-600">{w.field}</td>
+                        <td className="py-2 px-3 text-center text-slate-600 whitespace-nowrap">
+                          {w.field}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -11341,6 +11358,7 @@ function RecordBookSection({
                 <table className="w-full text-xs text-left">
                   <thead className="bg-slate-50 text-slate-600 uppercase border-b">
                     <tr>
+                      <th className="py-2 px-3">Date</th>
                       <th className="py-2 px-3">Season</th>
                       <th className="py-2 px-3">Medallist</th>
                       <th className="py-2 px-3">Tournament</th>
@@ -11350,8 +11368,13 @@ function RecordBookSection({
                   <tbody className="divide-y">
                     {winsLedger.medallistWins.map((w) => (
                       <tr key={w.id}>
-                        <td className="py-2 px-3 font-bold text-slate-600">{w.season}</td>
-                        <td className="py-2 px-3">
+                        <td className="py-2 px-3 text-slate-500 whitespace-nowrap">
+                          {w.date ? formatDateMDYYYY(w.date) : '—'}
+                        </td>
+                        <td className="py-2 px-3 font-bold text-slate-600 whitespace-nowrap">
+                          {w.season}
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => jumpToAthleteHistory(w.playerId)}
@@ -11361,7 +11384,9 @@ function RecordBookSection({
                           </button>
                         </td>
                         <td className="py-2 px-3 font-bold text-slate-900">{w.tournament}</td>
-                        <td className="py-2 px-3 text-center font-bold">{w.score}</td>
+                        <td className="py-2 px-3 text-center font-bold whitespace-nowrap">
+                          {w.score}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
