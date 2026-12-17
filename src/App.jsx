@@ -9083,105 +9083,55 @@ function SeasonCareerCompilerSection({
 }) {
   const [scopeMode, setScopeMode] = useState('season'); // 'season' | 'career'
   const [minRoundsFilter, setMinRoundsFilter] = useState(0);
-  const [sortField, setSortField] = useState('avg'); // 'avg' | 'rounds' | 'low' | 'parOrBetter' | 'wins' | 'name'
+  const [sortField, setSortField] = useState('avg');
+  const [sortDir, setSortDir] = useState('asc'); // 'asc' | 'desc'
   const [expandedGolferId, setExpandedGolferId] = useState('');
   const [statsSubTab, setStatsSubTab] = useState('overview'); // 'overview' | 'holeScoring'
   const [copiedMode, setCopiedMode] = useState('');
 
+  const handleSortColumn = (field, defaultDirection = 'asc') => {
+    if (sortField === field) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDir(defaultDirection);
+    }
+  };
+
+  const renderSortIndicator = (field) => {
+    if (sortField !== field) {
+      return <span className="ml-1 text-slate-300 font-normal">↕</span>;
+    }
+    return (
+      <span className="ml-1 text-emerald-800 font-black">
+        {sortDir === 'asc' ? '▲' : '▼'}
+      </span>
+    );
+  };
+
   const activeComps = useMemo(() => {
-    const base = scopeMode === 'season' ? seasonComps : genderCompetitions;
-    return base
-      .filter((t) => (termFilter === 'ALL' ? true : (t.term || 'FALL') === termFilter))
-      .sort(compareEventsChronological);
+    return scopeMode === 'season'
+      ? seasonComps
+      : genderCompetitions.filter((t) => (termFilter === 'ALL' ? true : t.term === termFilter));
   }, [scopeMode, seasonComps, genderCompetitions, termFilter]);
 
   const activeRounds = useMemo(() => {
-    if (scopeMode === 'season') return seasonRounds;
-    return allGenderRounds.filter((r) =>
-      termFilter === 'ALL' ? true : (r.term || 'FALL') === termFilter
-    );
+    return scopeMode === 'season'
+      ? seasonRounds
+      : allGenderRounds.filter((r) => (termFilter === 'ALL' ? true : r.term === termFilter));
   }, [scopeMode, seasonRounds, allGenderRounds, termFilter]);
 
   const compMap = useMemo(
-    () => Object.fromEntries(genderCompetitions.map((t) => [t.id, t])),
-    [genderCompetitions]
+    () => Object.fromEntries(activeComps.map((t) => [t.id, t])),
+    [activeComps]
   );
 
-  // Team round-by-round and tournament rollup
   const teamCompiler = useMemo(() => {
     const squadTotals = {
       A: { squad: 'A', rounds: 0, strokes: 0, par: 0, low18: null, wins: 0, top3: 0 },
       B: { squad: 'B', rounds: 0, strokes: 0, par: 0, low18: null, wins: 0, top3: 0 },
       C: { squad: 'C', rounds: 0, strokes: 0, par: 0, low18: null, wins: 0, top3: 0 }
     };
-
-    const parseFinishRank = (raw) => {
-      const m = String(raw || '').match(/(\d+)/);
-      return m ? Number(m[1]) : null;
-    };
-
-    activeComps.forEach((t) => {
-      const aRank = parseFinishRank(t.teamPlace);
-      if (aRank === 1) squadTotals.A.wins += 1;
-      if (aRank !== null && aRank <= 3) squadTotals.A.top3 += 1;
-
-      const bRank = parseFinishRank(t.bTeamPlace);
-      if (bRank === 1) squadTotals.B.wins += 1;
-      if (bRank !== null && bRank <= 3) squadTotals.B.top3 += 1;
-
-      const cRank = parseFinishRank(t.cTeamPlace);
-      if (cRank === 1) squadTotals.C.wins += 1;
-      if (cRank !== null && cRank <= 3) squadTotals.C.top3 += 1;
-    });
-
-    const roundGroups = {};
-    activeRounds.forEach((r) => {
-      const sq = r.squad || (r.role === 'ind' ? 'IND' : 'A');
-      if (sq !== 'A' && sq !== 'B' && sq !== 'C') return;
-      const gKey = `${sq}__${r.tournamentId}__R${Number(r.roundNum) || 1}`;
-      if (!roundGroups[gKey]) roundGroups[gKey] = { squad: sq, players: {} };
-      const prev = roundGroups[gKey].players[r.playerId];
-      const rHoles = Array.isArray(r.holes) && r.holes.length === 18;
-      const pHoles = Array.isArray(prev?.holes) && prev.holes.length === 18;
-      if (!prev || (rHoles && !pHoles)) {
-        roundGroups[gKey].players[r.playerId] = r;
-      }
-    });
-
-    Object.values(roundGroups).forEach((grp) => {
-      const list = Object.values(grp.players);
-      const counted = list.filter((r) => r.counted);
-      const active =
-        counted.length > 0
-          ? counted
-          : [...list].sort((a, b) => a.strokes - b.strokes).slice(0, 4);
-      if (active.length === 0) return;
-      const strokes = active.reduce((s, r) => s + Number(r.strokes), 0);
-      const par = active.reduce((s, r) => s + Number(r.par), 0);
-      const bucket = squadTotals[grp.squad];
-      bucket.rounds += 1;
-      bucket.strokes += strokes;
-      bucket.par += par;
-      if (bucket.low18 === null || strokes < bucket.low18) {
-        bucket.low18 = strokes;
-      }
-    });
-
-    return [squadTotals.A, squadTotals.B, squadTotals.C].filter(
-      (s) => s.rounds > 0 || s.wins > 0 || s.top3 > 0
-    );
-  }, [activeComps, activeRounds]);
-
-  // Individual golfer statistics rollup
-  const playerStats = useMemo(() => {
-    const targetPool =
-      scopeMode === 'season'
-        ? seasonRoster
-        : genderRoster.filter(
-            (p) =>
-              (p.seasons && p.seasons.length > 0) ||
-              activeRounds.some((r) => r.playerId === p.id)
-          );
 
     const parseFinishRank = (raw) => {
       const m = String(raw || '').match(/(\d+)/);
@@ -9365,30 +9315,59 @@ function SeasonCareerCompilerSection({
       })
       .filter((row) => row.rounds >= minRoundsFilter)
       .sort((a, b) => {
+        const dir = sortDir === 'asc' ? 1 : -1;
+        const compareNullsLast = (valA, valB) => {
+          const aNull = valA === null || valA === undefined || Number.isNaN(valA);
+          const bNull = valB === null || valB === undefined || Number.isNaN(valB);
+          if (aNull && bNull) return 0;
+          if (aNull) return 1;
+          if (bNull) return -1;
+          return (valA - valB) * dir;
+        };
+
         if (sortField === 'name') {
-          return getSortLastName(a.player.name).localeCompare(getSortLastName(b.player.name));
+          return (
+            getSortLastName(a.player.name).localeCompare(getSortLastName(b.player.name)) * dir
+          );
         }
-        if (sortField === 'rounds') {
-          return b.rounds - a.rounds || (a.avg ?? 999) - (b.avg ?? 999);
+        if (sortField === 'classYear') {
+          const rankClass = (row) => {
+            if (scopeMode === 'career') return (row.player.seasons || []).length;
+            const cy = String(row.player.displayClassYear || row.player.classYear || '').toLowerCase();
+            if (cy.startsWith('fr')) return 1;
+            if (cy.startsWith('so')) return 2;
+            if (cy.startsWith('jr')) return 3;
+            if (cy.startsWith('sr')) return 4;
+            if (cy.startsWith('gr')) return 5;
+            return 0;
+          };
+          return (rankClass(a) - rankClass(b)) * dir || getSortLastName(a.player.name).localeCompare(getSortLastName(b.player.name));
         }
-        if (sortField === 'low') {
-          return (a.low18 ?? 999) - (b.low18 ?? 999) || (a.avg ?? 999) - (b.avg ?? 999);
-        }
-        if (sortField === 'parOrBetter') {
-          return b.parOrBetter - a.parOrBetter || (a.avg ?? 999) - (b.avg ?? 999);
-        }
-        if (sortField === 'wins') {
-          return b.wins - a.wins || b.top5 - a.top5 || (a.avg ?? 999) - (b.avg ?? 999);
-        }
-        return (a.avg ?? 999) - (b.avg ?? 999) || b.rounds - a.rounds;
+        if (sortField === 'events') return (a.events - b.events) * dir || compareNullsLast(a.avg, b.avg);
+        if (sortField === 'rounds') return (a.rounds - b.rounds) * dir || compareNullsLast(a.avg, b.avg);
+        if (sortField === 'strokes') return compareNullsLast(a.rounds > 0 ? a.strokes : null, b.rounds > 0 ? b.strokes : null);
+        if (sortField === 'avg') return compareNullsLast(a.avg, b.avg) || b.rounds - a.rounds;
+        if (sortField === 'vsParAvg') return compareNullsLast(a.vsParAvg, b.vsParAvg) || b.rounds - a.rounds;
+        if (sortField === 'low') return compareNullsLast(a.low18, b.low18) || compareNullsLast(a.avg, b.avg);
+        if (sortField === 'low36') return compareNullsLast(a.low36, b.low36) || compareNullsLast(a.avg, b.avg);
+        if (sortField === 'low54') return compareNullsLast(a.low54, b.low54) || compareNullsLast(a.avg, b.avg);
+        if (sortField === 'low72') return compareNullsLast(a.low72, b.low72) || compareNullsLast(a.avg, b.avg);
+        if (sortField === 'parOrBetter') return (a.parOrBetter - b.parOrBetter) * dir || compareNullsLast(a.avg, b.avg);
+        if (sortField === 'wins') return (a.wins - b.wins) * dir || (a.top5 - b.top5) * dir || compareNullsLast(a.avg, b.avg);
+        if (sortField === 'par3Avg') return compareNullsLast(a.par3Avg, b.par3Avg);
+        if (sortField === 'par4Avg') return compareNullsLast(a.par4Avg, b.par4Avg);
+        if (sortField === 'par5Avg') return compareNullsLast(a.par5Avg, b.par5Avg);
+        if (sortField === 'eagles') return (a.eagles - b.eagles) * dir || compareNullsLast(a.avg, b.avg);
+        if (sortField === 'birdies') return (a.birdies - b.birdies) * dir || compareNullsLast(a.avg, b.avg);
+        return compareNullsLast(a.avg, b.avg) || b.rounds - a.rounds;
       });
-  }, [scopeMode, seasonRoster, genderRoster, activeRounds, compMap, minRoundsFilter, sortField]);
+  }, [scopeMode, seasonRoster, genderRoster, activeRounds, compMap, minRoundsFilter, sortField, sortDir]);
 
   const inDesignTabText = useMemo(() => {
     const header = [
-      'Player',
-      scopeMode === 'season' ? 'Cl.' : 'Seasons',
-      'Events',
+      'Student-Athlete',
+      scopeMode === 'season' ? 'Cl.' : 'Yrs',
+      'Ev.',
       'Rds.',
       'Strokes',
       'Avg.',
@@ -9410,7 +9389,9 @@ function SeasonCareerCompilerSection({
         s.player.name,
         scopeMode === 'season'
           ? s.player.displayClassYear || s.player.classYear || '-'
-          : (s.player.seasons || []).join(', ') || '-',
+          : (s.player.seasons || []).length > 0
+          ? `${(s.player.seasons || []).length}Y`
+          : '-',
         String(s.events),
         String(s.rounds),
         s.rounds > 0 ? String(s.strokes) : '-',
@@ -9577,14 +9558,29 @@ function SeasonCareerCompilerSection({
               <span className="text-[11px] font-bold uppercase text-slate-500">Sort By:</span>
               <select
                 value={sortField}
-                onChange={(e) => setSortField(e.target.value)}
+                onChange={(e) => {
+                  const nextField = e.target.value;
+                  const descDefaults = new Set(['rounds', 'parOrBetter', 'wins', 'eagles', 'birdies']);
+                  setSortField(nextField);
+                  setSortDir(descDefaults.has(nextField) ? 'desc' : 'asc');
+                }}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 cursor-pointer"
               >
                 <option value="avg">Scoring Average</option>
+                <option value="vsParAvg">vs. Par Avg</option>
                 <option value="rounds">Rounds Played</option>
+                <option value="events">Events Played</option>
                 <option value="low">Low 18-Hole Round</option>
+                <option value="low36">Low 36-Hole Total</option>
+                <option value="low54">Low 54-Hole Total</option>
+                <option value="low72">Low 72-Hole Total</option>
                 <option value="parOrBetter">Par or Better Rounds</option>
                 <option value="wins">Wins / Top-5s</option>
+                <option value="par3Avg">Par-3 Average</option>
+                <option value="par4Avg">Par-4 Average</option>
+                <option value="par5Avg">Par-5 Average</option>
+                <option value="eagles">Eagles</option>
+                <option value="birdies">Birdies</option>
                 <option value="name">Golfer Last Name</option>
               </select>
             </div>
@@ -9687,40 +9683,140 @@ function SeasonCareerCompilerSection({
         <div className="overflow-x-auto border border-slate-200 rounded-lg">
           <table className="w-full text-xs text-left">
             {statsSubTab === 'overview' ? (
-              <thead className="bg-slate-50 text-slate-600 uppercase border-b">
+              <thead className="bg-slate-50 text-slate-600 uppercase border-b select-none">
                 <tr>
-                  <th className="py-2.5 px-3">Student-Athlete</th>
-                  <th className="py-2.5 px-2 text-center">
-                    {scopeMode === 'season' ? 'Cl.' : 'Yrs'}
+                  <th
+                    onClick={() => handleSortColumn('name', 'asc')}
+                    className="py-2.5 px-3 cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Student-Athlete{renderSortIndicator('name')}
                   </th>
-                  <th className="py-2.5 px-2 text-center">Ev.</th>
-                  <th className="py-2.5 px-2 text-center">Rds.</th>
-                  <th className="py-2.5 px-2.5 text-center">Strokes</th>
-                  <th className="py-2.5 px-2.5 text-center">Avg.</th>
-                  <th className="py-2.5 px-2 text-center">vs Par</th>
-                  <th className="py-2.5 px-2 text-center">Low 18</th>
-                  <th className="py-2.5 px-2 text-center">Low 36</th>
-                  <th className="py-2.5 px-2 text-center">Low 54</th>
-                  <th className="py-2.5 px-2 text-center">Low 72</th>
-                  <th className="py-2.5 px-2 text-center" title="Par or Better Rounds">
-                    Par or Better
+                  <th
+                    onClick={() => handleSortColumn('classYear', 'desc')}
+                    className="py-2.5 px-2 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    {scopeMode === 'season' ? 'Cl.' : 'Yrs'}{renderSortIndicator('classYear')}
                   </th>
-                  <th className="py-2.5 px-2 text-center">W / T5 / T10</th>
+                  <th
+                    onClick={() => handleSortColumn('events', 'desc')}
+                    className="py-2.5 px-2 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Ev.{renderSortIndicator('events')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('rounds', 'desc')}
+                    className="py-2.5 px-2 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Rds.{renderSortIndicator('rounds')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('strokes', 'asc')}
+                    className="py-2.5 px-2.5 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Strokes{renderSortIndicator('strokes')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('avg', 'asc')}
+                    className="py-2.5 px-2.5 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Avg.{renderSortIndicator('avg')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('vsParAvg', 'asc')}
+                    className="py-2.5 px-2 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    vs Par{renderSortIndicator('vsParAvg')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('low', 'asc')}
+                    className="py-2.5 px-2 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Low 18{renderSortIndicator('low')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('low36', 'asc')}
+                    className="py-2.5 px-2 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Low 36{renderSortIndicator('low36')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('low54', 'asc')}
+                    className="py-2.5 px-2 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Low 54{renderSortIndicator('low54')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('low72', 'asc')}
+                    className="py-2.5 px-2 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Low 72{renderSortIndicator('low72')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('parOrBetter', 'desc')}
+                    className="py-2.5 px-2 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                    title="Par or Better Rounds"
+                  >
+                    Par or Better{renderSortIndicator('parOrBetter')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('wins', 'desc')}
+                    className="py-2.5 px-2 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    W / T5 / T10{renderSortIndicator('wins')}
+                  </th>
                 </tr>
               </thead>
             ) : (
-              <thead className="bg-slate-50 text-slate-600 uppercase border-b">
+              <thead className="bg-slate-50 text-slate-600 uppercase border-b select-none">
                 <tr>
-                  <th className="py-2.5 px-3">Student-Athlete</th>
-                  <th className="py-2.5 px-2 text-center">
-                    {scopeMode === 'season' ? 'Cl.' : 'Yrs'}
+                  <th
+                    onClick={() => handleSortColumn('name', 'asc')}
+                    className="py-2.5 px-3 cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Student-Athlete{renderSortIndicator('name')}
                   </th>
-                  <th className="py-2.5 px-2 text-center">Rds.</th>
-                  <th className="py-2.5 px-3 text-center">Par-3 Avg.</th>
-                  <th className="py-2.5 px-3 text-center">Par-4 Avg.</th>
-                  <th className="py-2.5 px-3 text-center">Par-5 Avg.</th>
-                  <th className="py-2.5 px-3 text-center">Eagles</th>
-                  <th className="py-2.5 px-3 text-center">Birdies</th>
+                  <th
+                    onClick={() => handleSortColumn('classYear', 'desc')}
+                    className="py-2.5 px-2 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    {scopeMode === 'season' ? 'Cl.' : 'Yrs'}{renderSortIndicator('classYear')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('rounds', 'desc')}
+                    className="py-2.5 px-2 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Rds.{renderSortIndicator('rounds')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('par3Avg', 'asc')}
+                    className="py-2.5 px-3 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Par-3 Avg.{renderSortIndicator('par3Avg')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('par4Avg', 'asc')}
+                    className="py-2.5 px-3 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Par-4 Avg.{renderSortIndicator('par4Avg')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('par5Avg', 'asc')}
+                    className="py-2.5 px-3 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Par-5 Avg.{renderSortIndicator('par5Avg')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('eagles', 'desc')}
+                    className="py-2.5 px-3 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Eagles{renderSortIndicator('eagles')}
+                  </th>
+                  <th
+                    onClick={() => handleSortColumn('birdies', 'desc')}
+                    className="py-2.5 px-3 text-center cursor-pointer hover:bg-slate-100 hover:text-emerald-900 transition whitespace-nowrap"
+                  >
+                    Birdies{renderSortIndicator('birdies')}
+                  </th>
                 </tr>
               </thead>
             )}
