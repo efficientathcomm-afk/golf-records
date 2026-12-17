@@ -9133,6 +9133,72 @@ function SeasonCareerCompilerSection({
       C: { squad: 'C', rounds: 0, strokes: 0, par: 0, low18: null, wins: 0, top3: 0 }
     };
 
+    const parseRank = (raw) => {
+      const m = String(raw || '').match(/(\d+)/);
+      return m ? Number(m[1]) : null;
+    };
+
+    activeComps.forEach((t) => {
+      const aRank = parseRank(t.teamPlace);
+      if (aRank === 1) squadTotals.A.wins += 1;
+      if (aRank !== null && aRank <= 3) squadTotals.A.top3 += 1;
+
+      const bRank = parseRank(t.bTeamPlace);
+      if (bRank === 1) squadTotals.B.wins += 1;
+      if (bRank !== null && bRank <= 3) squadTotals.B.top3 += 1;
+
+      const cRank = parseRank(t.cTeamPlace);
+      if (cRank === 1) squadTotals.C.wins += 1;
+      if (cRank !== null && cRank <= 3) squadTotals.C.top3 += 1;
+    });
+
+    const roundBuckets = {};
+    activeRounds.forEach((r) => {
+      const sq = r.squad || (r.role === 'ind' ? 'IND' : 'A');
+      if (sq !== 'A' && sq !== 'B' && sq !== 'C') return;
+      const bKey = `${sq}__${r.tournamentId}__R${Number(r.roundNum) || 1}`;
+      if (!roundBuckets[bKey]) roundBuckets[bKey] = { squad: sq, players: {} };
+      const prev = roundBuckets[bKey].players[r.playerId];
+      const rHoles = Array.isArray(r.holes) && r.holes.length === 18;
+      const pHoles = Array.isArray(prev?.holes) && prev.holes.length === 18;
+      if (!prev || (rHoles && !pHoles)) {
+        roundBuckets[bKey].players[r.playerId] = r;
+      }
+    });
+
+    Object.values(roundBuckets).forEach((bucket) => {
+      const list = Object.values(bucket.players);
+      const counted = list.filter((r) => r.counted);
+      const active =
+        counted.length > 0
+          ? counted
+          : [...list].sort((a, b) => a.strokes - b.strokes).slice(0, 4);
+      if (active.length === 0) return;
+
+      const roundStrokes = active.reduce((s, r) => s + Number(r.strokes), 0);
+      const roundPar = active.reduce((s, r) => s + Number(r.par), 0);
+      const target = squadTotals[bucket.squad];
+      if (!target) return;
+
+      target.rounds += 1;
+      target.strokes += roundStrokes;
+      target.par += roundPar;
+      if (target.low18 === null || roundStrokes < target.low18) {
+        target.low18 = roundStrokes;
+      }
+    });
+
+    return [squadTotals.A, squadTotals.B, squadTotals.C].filter(
+      (s) => s.rounds > 0 || s.wins > 0
+    );
+  }, [activeComps, activeRounds]);
+
+  const playerStats = useMemo(() => {
+    const targetPool =
+      scopeMode === 'season'
+        ? seasonRoster
+        : genderRoster.map((p) => ({ ...p, displayClassYear: p.classYear || '' }));
+
     const parseFinishRank = (raw) => {
       const m = String(raw || '').match(/(\d+)/);
       return m ? Number(m[1]) : null;
