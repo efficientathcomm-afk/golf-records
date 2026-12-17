@@ -256,13 +256,11 @@ const INITIAL_TOURNAMENTS = [
 ];
 
 const INITIAL_ROUNDS = [
-  // Sample Men's Rounds so live metrics render immediately
   { id: 'rd-m1', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m1', roundNum: 1, roundDate: '2026-09-12', strokes: 70, par: 71, role: 'team', counted: true, status: 'OK' },
   { id: 'rd-m2', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m2', roundNum: 1, roundDate: '2026-09-12', strokes: 72, par: 71, role: 'team', counted: true, status: 'OK' },
   { id: 'rd-m3', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m3', roundNum: 1, roundDate: '2026-09-12', strokes: 74, par: 71, role: 'team', counted: true, status: 'OK' },
   { id: 'rd-m4', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m1', roundNum: 2, roundDate: '2026-09-13', strokes: 71, par: 71, role: 'team', counted: true, status: 'OK' },
   { id: 'rd-m5', gender: 'M', season: '2026-27', term: 'FALL', tournamentId: 'trn-m-fall1', playerId: 'plr-m2', roundNum: 2, roundDate: '2026-09-13', strokes: 73, par: 71, role: 'team', counted: true, status: 'OK' },
-  // Sample Women's Rounds
   { id: 'rd-w1', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w1', roundNum: 1, roundDate: '2026-09-19', strokes: 73, par: 72, role: 'team', counted: true, status: 'OK' },
   { id: 'rd-w2', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w2', roundNum: 1, roundDate: '2026-09-19', strokes: 75, par: 72, role: 'team', counted: true, status: 'OK' },
   { id: 'rd-w3', gender: 'W', season: '2026-27', term: 'FALL', tournamentId: 'trn-w-fall1', playerId: 'plr-w3', roundNum: 1, roundDate: '2026-09-19', strokes: 76, par: 72, role: 'team', counted: true, status: 'OK' },
@@ -270,7 +268,7 @@ const INITIAL_ROUNDS = [
 ];
 
 // ============================================================================
-// 2. NORMALIZATION, IDENTITY & PARSER HELPERS (MATCHING WRESTLING)
+// 2. NORMALIZATION, IDENTITY & PARSER HELPERS
 // ============================================================================
 function slugifyId(prefix, val) {
   return (
@@ -345,7 +343,6 @@ function findMatchingCourse(coursesList, rawCourseName) {
   const exact = coursesList.find((c) => normalizeCourseKey(c.name) === normTarget);
   if (exact) return exact;
 
-  // Do not let a generic resort name (e.g. "Kingsmill Resort") swallow specific sub-courses ("Kingsmill Resort - River Course")
   const hasSubCourseDash = /\s+-\s+/.test(rawStr);
   const contains = coursesList.find((c) => {
     const cRaw = String(c.name || '').trim();
@@ -597,14 +594,12 @@ function compareEventsChronological(a, b) {
 // 3. MAIN APPLICATION SHELL
 // ============================================================================
 export default function App() {
-  // --- PARTITION & NAVIGATION STATE ---
   const [gender, setGender] = useState('M'); // 'M' | 'W'
   const [activePillar, setActivePillar] = useState('home'); // 'home' | 'master' | 'ingest' | 'boxscores' | 'stats' | 'records'
   const [masterSection, setMasterSection] = useState('roster'); // 'roster' | 'schedule' | 'courses' | 'seasons'
   const [selectedSeason, setSelectedSeason] = useState('2026-27');
   const [termFilter, setTermFilter] = useState('ALL'); // 'ALL' | 'FALL' | 'SPRING'
 
-  // --- CLOUD SYNC & UI FEEDBACK STATE ---
   const [cloudStatus, setCloudStatus] = useState(db ? 'syncing' : 'error');
   const [cloudDetail, setCloudDetail] = useState(
     db
@@ -617,7 +612,6 @@ export default function App() {
   const [inspectedAthlete, setInspectedAthlete] = useState(null);
   const [recordBookFocus, setRecordBookFocus] = useState(null);
 
-  // --- CORE DATA STORES ---
   const [seasons, setSeasons] = useState(INITIAL_SEASONS);
   const [roster, setRoster] = useState(INITIAL_ROSTER);
   const [courses, setCourses] = useState(INITIAL_COURSES);
@@ -638,7 +632,6 @@ export default function App() {
     }
   ]);
 
-  // --- REAL FIRESTORE SYNC HANDLER ---
   const syncFromFirestore = async (isManual = false) => {
     if (!db) {
       setLoading(false);
@@ -886,7 +879,7 @@ export default function App() {
     };
   }, [seasonRounds]);
 
-  // --- WRESTLING-STYLE MASTER DATA HANDLERS ---
+  // --- MASTER DATA HANDLERS ---
   const persistSeasonItem = async (seasonObj) => {
     setSeasons((prev) => {
       const exists = prev.some((s) => s.seasonId === seasonObj.seasonId);
@@ -1135,7 +1128,6 @@ export default function App() {
       return { tournamentsCount: 0, roundsCount: 0, seasonsCount: 0 };
     }
 
-    // 1. Auto-create any new academic seasons detected
     const detectedSeasonIds = Array.from(
       new Set([
         ...(parsedTournaments || []).map((t) => t.season).filter(Boolean),
@@ -1156,7 +1148,6 @@ export default function App() {
       setSeasons(nextSeasons);
     }
 
-    // 2. Auto-create any confirmed new courses from the import
     const nextCourses = [...courses];
     const coursesToSave = [];
     for (const nc of newCoursesToCreate) {
@@ -1183,7 +1174,6 @@ export default function App() {
       setCourses(nextCourses);
     }
 
-    // 3. Resolve & create/update Canonical Event Series & Tournaments
     const nextSeries = [...eventSeries];
     const seriesToSaveMap = new Map();
     const ensureSeriesLocal = (rawTitle) => {
@@ -1225,7 +1215,6 @@ export default function App() {
     const tournamentsToSaveMap = new Map();
     const eventKeyToTournament = new Map();
 
-    // Combine tournament definitions from TournData + any extra events present only in PlayerData
     const combinedEventSkeletons = new Map();
     (parsedTournaments || []).forEach((pt) => {
       combinedEventSkeletons.set(pt.eventKey, { ...pt });
@@ -1313,7 +1302,6 @@ export default function App() {
     if (seriesToSaveMap.size > 0) setEventSeries(nextSeries);
     if (tournamentsToSaveMap.size > 0) setTournaments(nextTournaments);
 
-    // 4. Resolve & create/update Cross-Season Golfer Profiles
     const nextRoster = [...roster];
     const rosterToSaveMap = new Map();
     const playerKeyToId = new Map();
@@ -1379,7 +1367,6 @@ export default function App() {
 
     if (rosterToSaveMap.size > 0) setRoster(nextRoster);
 
-    // 5. Unroll PlayerData rows into individual golf_rounds + auto-calculate Count 4-of-5
     const rawUnrolled = [];
     (parsedPlayers || []).forEach((pp) => {
       const evBundle = eventKeyToTournament.get(pp.eventKey);
@@ -1702,7 +1689,6 @@ export default function App() {
     if (!courseObj.name.trim()) return null;
     const cleanName = courseObj.name.trim();
 
-    // Prevent duplicate courses by matching either explicit ID or canonical course name (e.g. "Hanover CC" == "Hanover Country Club")
     const existingById = courseObj.id ? courses.find((c) => c.id === courseObj.id) : null;
     const existingByName = !existingById ? findMatchingCourse(courses, cleanName) : null;
     const existingCourse = existingById || existingByName || null;
@@ -1786,7 +1772,6 @@ export default function App() {
     setStatusBanner('Course removed from registry.');
   };
 
-  // Batch commit ingested rounds + optional course tee-set hole layout + tournament metadata
   const commitIngestedTournament = async ({
     tournamentId,
     tournamentUpdates,
@@ -1947,7 +1932,6 @@ export default function App() {
       });
     });
 
-    // Automatically link per-round courses from staged rows (e.g., Rounds 1-4 in split/championship events)
     const derivedRoundCourses = { ...(updatedTrn.roundCourses || {}) };
     stagedRounds.forEach((row) => {
       const rNum = Number(row.roundNum) || 1;
@@ -5387,7 +5371,6 @@ function TournamentIngestionSection({
         canonicalizeEventTitle(rawTournName) || rawTournName
       )}`;
 
-    // 1. Parse TournData: Season | Date | A/B? | Pl | #Tms | Tournament | Course | Par | Yards | City | State | Rds | Rd1..Rd4
     const eventMap = new Map();
     tournLines.forEach((line, idx) => {
       const cols = line.split('\t').map((c) => c.trim());
@@ -5447,7 +5430,6 @@ function TournamentIngestionSection({
       eventMap.set(evKey, existing);
     });
 
-    // 2. Parse PlayerData: Season | Date | Tournament | Course | Par | Yards | City | State | Rds | Pl | Player | Cl | Rd1..Rd4
     const parsedPlayers = [];
     playerLines.forEach((line, idx) => {
       const cols = line.split('\t').map((c) => c.trim());
@@ -5506,7 +5488,6 @@ function TournamentIngestionSection({
       });
     });
 
-    // 3. Detect unique new courses not yet in Course Registry
     const newCoursesMap = new Map();
     const inspectCourseCandidate = (cName, city, par, yardage) => {
       const clean = String(cName || '').trim();
@@ -5898,7 +5879,6 @@ function TournamentIngestionSection({
     const priorSeasonLow18 =
       priorSeasonRounds.length > 0 ? Math.min(...priorSeasonRounds.map((r) => r.strokes)) : null;
 
-    // 1. Holes-in-One
     validCandidates.forEach((r) => {
       (r.holes || []).forEach((h) => {
         if (Number(h.score) === 1) {
@@ -5913,7 +5893,6 @@ function TournamentIngestionSection({
       });
     });
 
-    // 2. Team & Individual Wins
     const isFirst = (raw) => /^(?:T-?)?1(?:st)?$/i.test(String(raw || '').trim());
     if (isFirst(tournamentMeta?.teamPlace)) {
       badges.push({
@@ -5948,7 +5927,6 @@ function TournamentIngestionSection({
       }
     });
 
-    // 3. Low Individual 18-Hole Round (Program Career-Best, Season-Best, & Personal Best)
     const minCandidateStroke = Math.min(...validCandidates.map((r) => Number(r.strokes)));
     const bestRoundRows = validCandidates.filter((r) => Number(r.strokes) === minCandidateStroke);
 
@@ -5976,7 +5954,6 @@ function TournamentIngestionSection({
       });
     }
 
-    // Personal Career-Best 18-Hole Round per Golfer
     const seenPlayerBest = new Set();
     validCandidates.forEach((r) => {
       if (!r.playerId || seenPlayerBest.has(r.playerId)) return;
@@ -6000,7 +5977,6 @@ function TournamentIngestionSection({
       }
     });
 
-    // 4. Multi-Round Tournament Total Superlatives (36 / 54 / 72 Holes)
     const byPlayerTourney = {};
     validCandidates.forEach((r) => {
       const sq = r.squad || 'A';
@@ -6068,7 +6044,6 @@ function TournamentIngestionSection({
       }
     });
 
-    // 5. Low Team 18-Hole Round (Season / Career)
     const teamGroups = {};
     validCandidates.forEach((r) => {
       const sq = r.squad || 'A';
@@ -6139,7 +6114,6 @@ function TournamentIngestionSection({
       }
     });
 
-    // 6. Sub-Par & Even-Par Individual Rounds
     validCandidates.forEach((r) => {
       const diff = Number(r.strokes) - Number(r.par || 72);
       if (diff < 0) {
@@ -6357,7 +6331,6 @@ function TournamentIngestionSection({
       {/* SOURCE INPUT CARD: CLIPPD SMART PASTE + MANUAL + HISTORICAL SHEETS */}
       {(activeTournament || ingestMode === 'historical') && (
         <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
-          {/* Missing Course(s) Confirmation Prompt */}
           {missingCoursePrompt &&
             Array.isArray(missingCoursePrompt.courses) &&
             missingCoursePrompt.courses.length > 0 && (
@@ -6607,7 +6580,6 @@ function TournamentIngestionSection({
             )}
           </div>
 
-          {/* Collapsible 18-Hole Course Par & Yardage Template */}
           {showHoleTemplateEditor && ingestMode !== 'historical' && (
             <div className="bg-slate-50 rounded-lg border border-slate-200 p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -6691,7 +6663,6 @@ function TournamentIngestionSection({
 
           {ingestMode === 'clippd' ? (
             <div className="space-y-3">
-              {/* Direct Clippd Tournament URL Auto-Puller Bar */}
               <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-3 space-y-2">
                 <div className="text-xs font-extrabold text-emerald-950">
                   Direct Clippd Link Auto-Pull
@@ -6891,7 +6862,6 @@ function TournamentIngestionSection({
                 </div>
               )}
 
-              {/* Historical Pre-Commit Reconciliation Preview */}
               {histPreview && (
                 <div className="bg-white border-2 border-emerald-800 rounded-xl p-4 space-y-4 shadow-sm">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
@@ -6941,7 +6911,6 @@ function TournamentIngestionSection({
                     </button>
                   </div>
 
-                  {/* New Courses Detected in Historical Sheets */}
                   {histPreview.newCourses.length > 0 && (
                     <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-3 space-y-2">
                       <div className="text-[11px] font-extrabold uppercase text-amber-950">
@@ -6983,7 +6952,6 @@ function TournamentIngestionSection({
                     </div>
                   )}
 
-                  {/* Fuzzy Golfer Identity Check */}
                   {histPreview.uniqueGolfers.some((g) => g.matchType === 'fuzzy') && (
                     <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
                       <div className="text-[11px] font-extrabold uppercase text-slate-700">
@@ -7041,7 +7009,6 @@ function TournamentIngestionSection({
       {/* STAGING REVIEW & VERIFICATION TABLE */}
       {stagedRows.length > 0 && (
         <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
-          {/* Live Squad Totals & Hole-in-One Alert Strip */}
           <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 text-white px-4 py-3 rounded-xl">
             <div className="flex flex-wrap items-center gap-5 text-xs">
               <div>
@@ -7093,7 +7060,6 @@ function TournamentIngestionSection({
             )}
           </div>
 
-          {/* Live Staged Superlatives Preview */}
           {stagedSuperlatives.length > 0 && (
             <div className="bg-amber-50/50 border border-amber-200/80 rounded-xl p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
@@ -7109,7 +7075,6 @@ function TournamentIngestionSection({
             </div>
           )}
 
-          {/* Bulk Round-Level Staging Filter / Delete Strip */}
           {(() => {
             const stagedRoundNums = Array.from(
               new Set(stagedRows.map((r) => Number(r.roundNum) || 1))
@@ -7398,7 +7363,6 @@ function TournamentIngestionSection({
                         </td>
                       </tr>
 
-                      {/* Expandable 18-Hole Hole-by-Hole Scorecard Drawer */}
                       {isExpanded && (
                         <tr className="bg-slate-50">
                           <td colSpan={11} className="p-3">
@@ -9121,6 +9085,7 @@ function SeasonCareerCompilerSection({
   const [minRoundsFilter, setMinRoundsFilter] = useState(0);
   const [sortField, setSortField] = useState('avg'); // 'avg' | 'rounds' | 'low' | 'parOrBetter' | 'wins' | 'name'
   const [expandedGolferId, setExpandedGolferId] = useState('');
+  const [statsSubTab, setStatsSubTab] = useState('overview'); // 'overview' | 'holeScoring'
   const [copiedMode, setCopiedMode] = useState('');
 
   const activeComps = useMemo(() => {
@@ -9312,6 +9277,12 @@ function SeasonCareerCompilerSection({
 
         let eagles = 0;
         let birdies = 0;
+        let par3Strokes = 0;
+        let par3Holes = 0;
+        let par4Strokes = 0;
+        let par4Holes = 0;
+        let par5Strokes = 0;
+        let par5Holes = 0;
         pRounds.forEach((r) => {
           if (Array.isArray(r.holes) && r.holes.length === 18) {
             r.holes.forEach((h) => {
@@ -9320,10 +9291,24 @@ function SeasonCareerCompilerSection({
               if (sc > 0 && par > 0) {
                 if (sc - par <= -2) eagles += 1;
                 else if (sc - par === -1) birdies += 1;
+                if (par === 3) {
+                  par3Strokes += sc;
+                  par3Holes += 1;
+                } else if (par === 4) {
+                  par4Strokes += sc;
+                  par4Holes += 1;
+                } else if (par === 5) {
+                  par5Strokes += sc;
+                  par5Holes += 1;
+                }
               }
             });
           }
         });
+
+        const par3Avg = par3Holes > 0 ? par3Strokes / par3Holes : null;
+        const par4Avg = par4Holes > 0 ? par4Strokes / par4Holes : null;
+        const par5Avg = par5Holes > 0 ? par5Strokes / par5Holes : null;
 
         if (pRounds.length === 0) {
           return {
@@ -9343,6 +9328,9 @@ function SeasonCareerCompilerSection({
             top10: 0,
             eagles: 0,
             birdies: 0,
+            par3Avg: null,
+            par4Avg: null,
+            par5Avg: null,
             eventLogs: []
           };
         }
@@ -9369,6 +9357,9 @@ function SeasonCareerCompilerSection({
           top10,
           eagles,
           birdies,
+          par3Avg,
+          par4Avg,
+          par5Avg,
           eventLogs
         };
       })
@@ -9406,6 +9397,9 @@ function SeasonCareerCompilerSection({
       'Low 54',
       'Low 72',
       'Par or Better',
+      'Par 3 Avg',
+      'Par 4 Avg',
+      'Par 5 Avg',
       'Wins',
       'Top 5',
       'Top 10'
@@ -9426,6 +9420,9 @@ function SeasonCareerCompilerSection({
         s.low54 !== null ? String(s.low54) : '-',
         s.low72 !== null ? String(s.low72) : '-',
         String(s.parOrBetter),
+        s.par3Avg !== null ? s.par3Avg.toFixed(2) : '-',
+        s.par4Avg !== null ? s.par4Avg.toFixed(2) : '-',
+        s.par5Avg !== null ? s.par5Avg.toFixed(2) : '-',
         String(s.wins),
         String(s.top5),
         String(s.top10)
@@ -9517,7 +9514,6 @@ function SeasonCareerCompilerSection({
         {/* FILTER & SORT TOOLBAR */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
           <div className="flex flex-wrap items-center gap-3">
-            {/* Season vs Career Toggle */}
             <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-slate-50">
               <button
                 type="button"
@@ -9543,7 +9539,6 @@ function SeasonCareerCompilerSection({
               </button>
             </div>
 
-            {/* Segment Filter */}
             <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-slate-50">
               {['ALL', 'FALL', 'SPRING'].map((term) => (
                 <button
@@ -9652,12 +9647,38 @@ function SeasonCareerCompilerSection({
         </div>
       )}
 
-      {/* INDIVIDUAL STATISTICS TABLE WITH EXPANDABLE TOURNAMENT LOGS */}
+      {/* INDIVIDUAL STATISTICS TABLE WITH SUB-TABS & EXPANDABLE TOURNAMENT LOGS */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-900">
-            Individual Player Statistics ({playerStats.length} Golfers)
-          </h3>
+          <div className="flex flex-wrap items-center gap-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+              Individual Player Statistics ({playerStats.length} Golfers)
+            </h3>
+            <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-slate-50">
+              <button
+                type="button"
+                onClick={() => setStatsSubTab('overview')}
+                className={`px-3 py-1 text-[11px] font-extrabold cursor-pointer transition ${
+                  statsSubTab === 'overview'
+                    ? 'bg-emerald-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                Scoring Overview
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatsSubTab('holeScoring')}
+                className={`px-3 py-1 text-[11px] font-extrabold cursor-pointer transition ${
+                  statsSubTab === 'holeScoring'
+                    ? 'bg-emerald-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                Par 3/4/5 &amp; Birdies
+              </button>
+            </div>
+          </div>
           <span className="text-[11px] text-slate-500">
             Click any golfer row to inspect tournament-by-tournament scores
           </span>
@@ -9665,32 +9686,51 @@ function SeasonCareerCompilerSection({
 
         <div className="overflow-x-auto border border-slate-200 rounded-lg">
           <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 text-slate-600 uppercase border-b">
-              <tr>
-                <th className="py-2.5 px-3">Student-Athlete</th>
-                <th className="py-2.5 px-2 text-center">
-                  {scopeMode === 'season' ? 'Cl.' : 'Yrs'}
-                </th>
-                <th className="py-2.5 px-2 text-center">Ev.</th>
-                <th className="py-2.5 px-2 text-center">Rds.</th>
-                <th className="py-2.5 px-2.5 text-center">Strokes</th>
-                <th className="py-2.5 px-2.5 text-center">Avg.</th>
-                <th className="py-2.5 px-2 text-center">vs Par</th>
-                <th className="py-2.5 px-2 text-center">Low 18</th>
-                <th className="py-2.5 px-2 text-center">Low 36</th>
-                <th className="py-2.5 px-2 text-center">Low 54</th>
-                <th className="py-2.5 px-2 text-center">Low 72</th>
-                <th className="py-2.5 px-2 text-center" title="Par or Better Rounds">
-                  Par or Better
-                </th>
-                <th className="py-2.5 px-2 text-center">Eag / Brd</th>
-                <th className="py-2.5 px-2 text-center">W / T5 / T10</th>
-              </tr>
-            </thead>
+            {statsSubTab === 'overview' ? (
+              <thead className="bg-slate-50 text-slate-600 uppercase border-b">
+                <tr>
+                  <th className="py-2.5 px-3">Student-Athlete</th>
+                  <th className="py-2.5 px-2 text-center">
+                    {scopeMode === 'season' ? 'Cl.' : 'Yrs'}
+                  </th>
+                  <th className="py-2.5 px-2 text-center">Ev.</th>
+                  <th className="py-2.5 px-2 text-center">Rds.</th>
+                  <th className="py-2.5 px-2.5 text-center">Strokes</th>
+                  <th className="py-2.5 px-2.5 text-center">Avg.</th>
+                  <th className="py-2.5 px-2 text-center">vs Par</th>
+                  <th className="py-2.5 px-2 text-center">Low 18</th>
+                  <th className="py-2.5 px-2 text-center">Low 36</th>
+                  <th className="py-2.5 px-2 text-center">Low 54</th>
+                  <th className="py-2.5 px-2 text-center">Low 72</th>
+                  <th className="py-2.5 px-2 text-center" title="Par or Better Rounds">
+                    Par or Better
+                  </th>
+                  <th className="py-2.5 px-2 text-center">W / T5 / T10</th>
+                </tr>
+              </thead>
+            ) : (
+              <thead className="bg-slate-50 text-slate-600 uppercase border-b">
+                <tr>
+                  <th className="py-2.5 px-3">Student-Athlete</th>
+                  <th className="py-2.5 px-2 text-center">
+                    {scopeMode === 'season' ? 'Cl.' : 'Yrs'}
+                  </th>
+                  <th className="py-2.5 px-2 text-center">Rds.</th>
+                  <th className="py-2.5 px-3 text-center">Par-3 Avg.</th>
+                  <th className="py-2.5 px-3 text-center">Par-4 Avg.</th>
+                  <th className="py-2.5 px-3 text-center">Par-5 Avg.</th>
+                  <th className="py-2.5 px-3 text-center">Eagles</th>
+                  <th className="py-2.5 px-3 text-center">Birdies</th>
+                </tr>
+              </thead>
+            )}
             <tbody className="divide-y">
               {playerStats.length === 0 ? (
                 <tr>
-                  <td colSpan={14} className="py-6 text-center text-slate-500">
+                  <td
+                    colSpan={statsSubTab === 'overview' ? 13 : 8}
+                    className="py-6 text-center text-slate-500"
+                  >
                     No golfer rounds match the active filters yet.
                   </td>
                 </tr>
@@ -9699,70 +9739,106 @@ function SeasonCareerCompilerSection({
                   const isExpanded = expandedGolferId === s.player.id;
                   return (
                     <React.Fragment key={s.player.id}>
-                      <tr
-                        onClick={() =>
-                          setExpandedGolferId(isExpanded ? '' : s.player.id)
-                        }
-                        className={`cursor-pointer transition ${
-                          isExpanded ? 'bg-emerald-50/70' : 'hover:bg-slate-50'
-                        }`}
-                      >
-                        <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">
-                          <span className="inline-block w-4 text-emerald-800 font-black">
-                            {s.eventLogs.length > 0 ? (isExpanded ? '▾' : '▸') : ''}
-                          </span>
-                          {s.player.name}
-                        </td>
-                        <td className="py-2.5 px-2 text-center text-slate-600 whitespace-nowrap">
-                          {scopeMode === 'season'
-                            ? s.player.displayClassYear || s.player.classYear || '—'
-                            : (s.player.seasons || []).length > 0
-                            ? `${(s.player.seasons || []).length}Y`
-                            : '—'}
-                        </td>
-                        <td className="py-2.5 px-2 text-center text-slate-700">{s.events}</td>
-                        <td className="py-2.5 px-2 text-center font-semibold">{s.rounds}</td>
-                        <td className="py-2.5 px-2.5 text-center text-slate-700">
-                          {s.rounds > 0 ? s.strokes : '—'}
-                        </td>
-                        <td className="py-2.5 px-2.5 text-center font-black text-emerald-900">
-                          {s.avg !== null ? s.avg.toFixed(2) : '—'}
-                        </td>
-                        <td className="py-2.5 px-2 text-center font-bold text-slate-600">
-                          {s.vsParAvg !== null
-                            ? s.vsParAvg >= 0
-                              ? `+${s.vsParAvg.toFixed(2)}`
-                              : s.vsParAvg.toFixed(2)
-                            : '—'}
-                        </td>
-                        <td className="py-2.5 px-2 text-center font-extrabold text-slate-900">
-                          {s.low18 ?? '—'}
-                        </td>
-                        <td className="py-2.5 px-2 text-center font-bold text-slate-700">
-                          {s.low36 ?? '—'}
-                        </td>
-                        <td className="py-2.5 px-2 text-center font-bold text-slate-700">
-                          {s.low54 ?? '—'}
-                        </td>
-                        <td className="py-2.5 px-2 text-center font-bold text-slate-700">
-                          {s.low72 ?? '—'}
-                        </td>
-                        <td className="py-2.5 px-2 text-center font-bold text-emerald-800">
-                          {s.parOrBetter}
-                        </td>
-                        <td className="py-2.5 px-2 text-center text-slate-600 whitespace-nowrap">
-                          {s.eagles > 0 || s.birdies > 0
-                            ? `${s.eagles} / ${s.birdies}`
-                            : '—'}
-                        </td>
-                        <td className="py-2.5 px-2 text-center font-semibold text-slate-700 whitespace-nowrap">
-                          {s.wins} / {s.top5} / {s.top10}
-                        </td>
-                      </tr>
+                      {statsSubTab === 'overview' ? (
+                        <tr
+                          onClick={() =>
+                            setExpandedGolferId(isExpanded ? '' : s.player.id)
+                          }
+                          className={`cursor-pointer transition ${
+                            isExpanded ? 'bg-emerald-50/70' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">
+                            <span className="inline-block w-4 text-emerald-800 font-black">
+                              {s.eventLogs.length > 0 ? (isExpanded ? '▾' : '▸') : ''}
+                            </span>
+                            {s.player.name}
+                          </td>
+                          <td className="py-2.5 px-2 text-center text-slate-600 whitespace-nowrap">
+                            {scopeMode === 'season'
+                              ? s.player.displayClassYear || s.player.classYear || '—'
+                              : (s.player.seasons || []).length > 0
+                              ? `${(s.player.seasons || []).length}Y`
+                              : '—'}
+                          </td>
+                          <td className="py-2.5 px-2 text-center text-slate-700">{s.events}</td>
+                          <td className="py-2.5 px-2 text-center font-semibold">{s.rounds}</td>
+                          <td className="py-2.5 px-2.5 text-center text-slate-700">
+                            {s.rounds > 0 ? s.strokes : '—'}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-center font-black text-emerald-900">
+                            {s.avg !== null ? s.avg.toFixed(2) : '—'}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-bold text-slate-600">
+                            {s.vsParAvg !== null
+                              ? s.vsParAvg >= 0
+                                ? `+${s.vsParAvg.toFixed(2)}`
+                                : s.vsParAvg.toFixed(2)
+                              : '—'}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-extrabold text-slate-900">
+                            {s.low18 ?? '—'}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-bold text-slate-700">
+                            {s.low36 ?? '—'}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-bold text-slate-700">
+                            {s.low54 ?? '—'}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-bold text-slate-700">
+                            {s.low72 ?? '—'}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-bold text-emerald-800">
+                            {s.parOrBetter}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-semibold text-slate-700 whitespace-nowrap">
+                            {s.wins} / {s.top5} / {s.top10}
+                          </td>
+                        </tr>
+                      ) : (
+                        <tr
+                          onClick={() =>
+                            setExpandedGolferId(isExpanded ? '' : s.player.id)
+                          }
+                          className={`cursor-pointer transition ${
+                            isExpanded ? 'bg-emerald-50/70' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">
+                            <span className="inline-block w-4 text-emerald-800 font-black">
+                              {s.eventLogs.length > 0 ? (isExpanded ? '▾' : '▸') : ''}
+                            </span>
+                            {s.player.name}
+                          </td>
+                          <td className="py-2.5 px-2 text-center text-slate-600 whitespace-nowrap">
+                            {scopeMode === 'season'
+                              ? s.player.displayClassYear || s.player.classYear || '—'
+                              : (s.player.seasons || []).length > 0
+                              ? `${(s.player.seasons || []).length}Y`
+                              : '—'}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-semibold">{s.rounds}</td>
+                          <td className="py-2.5 px-3 text-center font-bold text-slate-800">
+                            {s.par3Avg !== null ? s.par3Avg.toFixed(2) : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-bold text-slate-800">
+                            {s.par4Avg !== null ? s.par4Avg.toFixed(2) : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-bold text-emerald-900">
+                            {s.par5Avg !== null ? s.par5Avg.toFixed(2) : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-extrabold text-amber-800">
+                            {s.eagles}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-extrabold text-red-600">
+                            {s.birdies}
+                          </td>
+                        </tr>
+                      )}
 
                       {isExpanded && s.eventLogs.length > 0 && (
                         <tr className="bg-slate-50">
-                          <td colSpan={14} className="p-3.5">
+                          <td colSpan={statsSubTab === 'overview' ? 13 : 8} className="p-3.5">
                             <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2">
                               <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-950">
                                 {s.player.name} — Tournament Log ({s.eventLogs.length} Events)
@@ -9903,7 +9979,6 @@ function RecordBookSection({
     [courses]
   );
 
-  // Deduplicated individual rounds across all seasons
   const dedupedAllRounds = useMemo(() => {
     const map = {};
     allGenderRounds.forEach((r) => {
@@ -9927,7 +10002,6 @@ function RecordBookSection({
     return /^fr/i.test(String(seasonClass).trim());
   };
 
-  // Multi-round tournament entries (for 36, 54, 72 hole records & wins)
   const tournamentEntries = useMemo(() => {
     const groups = {};
     dedupedAllRounds.forEach((r) => {
@@ -9970,7 +10044,6 @@ function RecordBookSection({
     });
   }, [dedupedAllRounds, compMap, playerMap]);
 
-  // 1. Low Rounds Leaderboard (Any 18-Hole Round vs 1R/2R/3R/4R Tournament Totals + Par 70/71/72 + All-Time/Freshman)
   const lowFormatRecords = useMemo(() => {
     if (formatFilter === 'any18') {
       return dedupedAllRounds
@@ -10063,7 +10136,6 @@ function RecordBookSection({
     });
   }, [lowFormatRecords, parFilter]);
 
-  // 2. All-Time Tournament-by-Tournament Results Ledger
   const allTimeTournamentLedger = useMemo(() => {
     return genderComps.map((t) => {
       const tRounds = dedupedAllRounds.filter((r) => r.tournamentId === t.id);
@@ -10106,7 +10178,6 @@ function RecordBookSection({
     });
   }, [genderComps, dedupedAllRounds, tournamentEntries]);
 
-  // 3. Canonical Tournament Series Rollup
   const seriesSummaries = useMemo(() => {
     const map = {};
     allTimeTournamentLedger.forEach(({ tournament: t, squadTotals, lowIndEntry }) => {
@@ -10176,7 +10247,6 @@ function RecordBookSection({
     return Object.values(map).sort((a, b) => b.appearances - a.appearances || a.title.localeCompare(b.title));
   }, [allTimeTournamentLedger]);
 
-  // 3B. Course History, Records & Stats Rollup
   const courseHistoryStats = useMemo(() => {
     const map = {};
 
@@ -10281,7 +10351,6 @@ function RecordBookSection({
       .sort((a, b) => b.roundsCount - a.roundsCount || a.name.localeCompare(b.name));
   }, [dedupedAllRounds, compMap, courseMap, courses, gender, playerMap]);
 
-  // 4. Team & Individual Wins Ledger
   const winsLedger = useMemo(() => {
     const isFirstPlace = (raw) => {
       const m = String(raw || '').trim().match(/^(?:T-?)?(\d+)(?:st)?$/i);
@@ -10343,7 +10412,6 @@ function RecordBookSection({
     return { teamWins, medallistWins };
   }, [genderComps, tournamentEntries]);
 
-  // 4B. Career & Single-Season Milestone Leaderboards (Wins, Top 5s, Top 10s, Par or Better, Under Par)
   const milestoneLeaderboards = useMemo(() => {
     const parseFinishRank = (raw) => {
       const m = String(raw || '').trim().match(/^(?:T-?)?(\d+)/i);
@@ -10438,7 +10506,6 @@ function RecordBookSection({
     };
   }, [milestoneScope, dedupedAllRounds, tournamentEntries, playerMap]);
 
-  // 5. Verified Holes-in-One Registry
   const holesInOne = useMemo(() => {
     const aces = [];
     dedupedAllRounds.forEach((r) => {
@@ -10464,7 +10531,6 @@ function RecordBookSection({
     return aces.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   }, [dedupedAllRounds, playerMap, compMap]);
 
-  // 6. Selected Golfer Historical Profile & Career Split
   const athleteProfile = useMemo(() => {
     const plr = playerMap[selectedAthleteId] || genderRoster[0] || null;
     if (!plr) return null;
@@ -10584,7 +10650,6 @@ function RecordBookSection({
       {recordTab === 'lowRounds' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {/* Format Switcher: Any 18-Hole Round vs 1R/2R/3R/4R Tournament Scores */}
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-bold uppercase text-slate-500">Category:</span>
               <div className="inline-flex flex-wrap rounded-lg border border-slate-300 overflow-hidden bg-slate-50">
@@ -10612,7 +10677,6 @@ function RecordBookSection({
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              {/* All-Time vs Freshman Scope */}
               <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-slate-50">
                 {[
                   { id: 'ALL', label: 'All-Time' },
@@ -10633,7 +10697,6 @@ function RecordBookSection({
                 ))}
               </div>
 
-              {/* Par 70 / 71 / 72 Filter */}
               <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-slate-50">
                 {[
                   { id: 'ALL', label: 'All Pars' },
